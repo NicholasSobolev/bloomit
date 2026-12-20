@@ -4,8 +4,7 @@ from urllib.parse import urlsplit
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import requests
-from datetime import datetime, timedelta
-from datetime import timezone
+from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from dotenv import load_dotenv
 
@@ -276,7 +275,8 @@ def get_commit_data():
     ]
 
     merged_prs = 0
-    pr_since = (now_utc - timedelta(days=60)).date()
+    local_start = datetime.combine(current_window_start, time.min, tzinfo=viewer_zone)
+    pr_since = local_start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     search_query = f"type:pr author:{username} merged:>={pr_since}"
     try:
         search_resp = requests.get(

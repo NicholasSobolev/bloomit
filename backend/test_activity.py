@@ -71,3 +71,11 @@ class ActivityTests(TestCase):
                 self.assertEqual(response.status_code, 502)
                 self.assertIn("error", response.get_json())
                 self.assertNotIn("streak", response.get_json())
+
+    def test_merged_pr_window_starts_at_local_midnight_before_dst(self):
+        with patch("app.datetime", wraps=datetime) as clock, patch("app.requests.get") as get:
+            clock.now.return_value = self.now
+            get.return_value.json.side_effect = [{"items": []}, {"total_count": 3}]
+            response = app.test_client().get("/commit_activity?username=learner&timezone=America/Toronto")
+        self.assertEqual(response.get_json()["merged_prs"], 3)
+        self.assertIn("merged:>=2026-03-01T05:00:00Z", get.call_args.kwargs["params"]["q"])
