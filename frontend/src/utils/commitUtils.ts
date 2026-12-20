@@ -78,39 +78,3 @@ export function getSelectedCommitDetails(
       return bTime - aTime;
     });
 }
-export function getCommitTypeStyle(message: string) {
-  const normalized = message.toLowerCase();
-  if (normalized.includes("feature")) {
-    return {
-      border: "rgba(104, 198, 138, 0.75)",
-      bg: "rgba(38, 94, 56, 0.42)",
-      label: "feature",
-    };
-  }
-  if (normalized.includes("refactor")) {
-    return {
-      border: "rgba(96, 150, 230, 0.75)",
-      bg: "rgba(33, 68, 124, 0.42)",
-      label: "refactor",
-    };
-  }
-  if (normalized.includes("bug fix") || normalized.includes("bugfix")) {
-    return {
-      border: "rgba(226, 98, 98, 0.78)",
-      bg: "rgba(112, 35, 35, 0.45)",
-      label: "bug fix",
-    };
-  }
-  if (normalized.includes("docs")) {
-    return {
-      border: "rgba(228, 196, 92, 0.78)",
-      bg: "rgba(108, 87, 30, 0.45)",
-      label: "docs",
-    };
-  }
-  return {
-    border: "rgba(112, 142, 136, 0.5)",
-    bg: "rgba(6, 16, 16, 0.55)",
-    label: null,
-  };
-}

@@ -11,7 +11,7 @@ interface ProviderProps {
 export function Provider({ children }: ProviderProps) {
   return (
     <ChakraProvider value={defaultSystem}>
-      <ThemeProvider attribute="class" forcedTheme="dark" disableTransitionOnChange>
+      <ThemeProvider attribute="class" defaultTheme="system" storageKey="bloomit-theme" disableTransitionOnChange>
         {children}
       </ThemeProvider>
     </ChakraProvider>

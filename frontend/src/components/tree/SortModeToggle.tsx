@@ -16,14 +16,14 @@ export default function SortModeToggle({ commitSortMode, onChange }: SortModeTog
       border="1px solid"
       borderColor="rgba(112, 142, 136, 0.55)"
       borderRadius="6px"
-      bg="rgba(3, 10, 10, 0.86)"
+      bg="var(--paper)"
       overflow="hidden"
     >
       <Button
         size="xs"
         borderRadius="0"
         variant="ghost"
-        color={commitSortMode === "date" ? "whiteAlpha.900" : "whiteAlpha.700"}
+        color={commitSortMode === "date" ? "var(--ink)" : "var(--muted)"}
         bg={commitSortMode === "date" ? "rgba(112, 142, 136, 0.28)" : "transparent"}
         _hover={{ bg: "rgba(112, 142, 136, 0.2)" }}
         onClick={() => onChange("date")}
@@ -34,7 +34,7 @@ export default function SortModeToggle({ commitSortMode, onChange }: SortModeTog
         size="xs"
         borderRadius="0"
         variant="ghost"
-        color={commitSortMode === "repository" ? "whiteAlpha.900" : "whiteAlpha.700"}
+        color={commitSortMode === "repository" ? "var(--ink)" : "var(--muted)"}
         bg={commitSortMode === "repository" ? "rgba(112, 142, 136, 0.28)" : "transparent"}
         _hover={{ bg: "rgba(112, 142, 136, 0.2)" }}
         onClick={() => onChange("repository")}

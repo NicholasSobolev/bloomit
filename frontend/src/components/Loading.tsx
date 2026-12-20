@@ -1,12 +1,5 @@
-import { Flex, Spinner, Text } from "@chakra-ui/react";
+import Brand from "./Brand";
 
 export default function Loading() {
-  return (
-    <Flex direction="column" align="center">
-      <Spinner size="xl" />
-      <Text textStyle="md" mt={3}>
-        loading :D
-      </Text>
-    </Flex>
-  );
+  return <div role="status" className="loading"><Brand />Loading activity…</div>;
 }

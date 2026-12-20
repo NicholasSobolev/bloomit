@@ -7,10 +7,7 @@ export interface Activity {
   totalCommits: number;
   mergedPRs: number;
   streak: number;
-  maxStreak: number;
   daysWithCommits: number;
-  previousPeriodCommits: number;
-  growthVelocityPct: number;
   commitDays: CommitDay[];
   onLoad?: () => void;
 }
@@ -22,6 +19,7 @@ export interface BranchNode {
 }
 
 export interface BranchSegment {
+  depth: number;
   x1: number;
   y1: number;
   x2: number;
@@ -30,6 +28,7 @@ export interface BranchSegment {
 }
 
 export interface LeafNode {
+  depth: number;
   x: number;
   y: number;
   angle: number;

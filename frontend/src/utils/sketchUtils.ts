@@ -1,4 +1,5 @@
-import type { BranchNode } from "../types/Tree.types";
+import type p5 from "p5";
+import type { BranchNode, BranchSegment, LeafNode } from "../types/Tree.types";
 
 export function mulberry32(seed: number) {
   return function () {
@@ -31,7 +32,30 @@ export function generateSkeleton(rng: () => number, currentLen: number, minLen =
   ];
 }
 
-export function drawLeaf(target: any, angleDeg: number, scale: number, r: number, g: number, b: number, alpha: number) {
+// Both canvases use the same branch angles, proportions and leaf positions.
+export function treeGeometry(skeleton: BranchNode[], baseLength: number) {
+  const branches: BranchSegment[] = [];
+  const leaves: LeafNode[] = [];
+
+  function visit(nodes: BranchNode[], len: number, x: number, y: number, angle: number, depth: number) {
+    const radians = angle * Math.PI / 180;
+    const x2 = x + len * Math.sin(radians);
+    const y2 = y - len * Math.cos(radians);
+    if (!nodes.length) {
+      leaves.push({ x: x2, y: y2, angle, depth });
+      return;
+    }
+    branches.push({ x1: x, y1: y, x2, y2, len, depth });
+    for (const node of nodes) {
+      visit(node.children, len * node.lengthRatio, x2, y2, angle + node.angle, depth + 1);
+    }
+  }
+
+  visit(skeleton, baseLength, 0, 0, 0, 0);
+  return { branches, leaves };
+}
+
+export function drawLeaf(target: p5 | p5.Graphics, angleDeg: number, scale: number, r: number, g: number, b: number, alpha: number) {
   target.push();
   target.rotate(angleDeg);
   target.noStroke();
