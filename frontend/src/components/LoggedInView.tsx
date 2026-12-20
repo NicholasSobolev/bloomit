@@ -1,20 +1,12 @@
-import {
-  Button,
-  Text,
-  Icon,
-  Box,
-  Flex,
-  Avatar,
-  Stack,
-  Float,
-  Circle,
-  SimpleGrid,
-} from "@chakra-ui/react";
+import { Avatar } from "@chakra-ui/react";
+import Brand from "./Brand";
+import ThemeToggle from "./ThemeToggle";
 import Tree from "./Tree";
 import Loading from "./Loading";
 import StatsCard from "./tree/StatsCard";
-import SearchCommits from "./tree/SearchCommits";
-import RepositoryViews from "./tree/RepositoryViews"
+import { useEffect, useState } from "react";
+import { FiSidebar } from "react-icons/fi";
+import ActivityList from "./tree/ActivityList";
 import ProfileSearchInput from "./ProfileSearchInput";
 
 import type { CommitDay } from "../hooks/useCommitData";
@@ -24,13 +16,11 @@ interface LoggedInViewProps {
   username: string;
   viewerUsername: string;
   avatarUrl: string;
-  email: string;
   streak: number;
   maxStreak: number;
   daysWithCommits: number;
   mergedPRs: number;
   totalCommits: number;
-  previousPeriodCommits: number;
   growthVelocityPct: number;
   commitDays: CommitDay[];
   treeLoaded: boolean;
@@ -46,13 +36,11 @@ export default function LoggedInView({
   username,
   viewerUsername,
   avatarUrl,
-  email,
   streak,
   maxStreak,
   daysWithCommits,
   mergedPRs,
   totalCommits,
-  previousPeriodCommits,
   growthVelocityPct,
   commitDays,
   treeLoaded,
@@ -64,149 +52,129 @@ export default function LoggedInView({
 }: LoggedInViewProps) {
   const isViewingOtherProfile = !!viewerUsername && username !== viewerUsername;
 
-  const useMaxStatsForTesting = false;
+  const [collapsed, setCollapsed] = useState(false);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem("sidebar-width")) || 380);
+  const [viewport, setViewport] = useState(window.innerWidth);
+  const minWidth = 320;
+  const maxWidth = Math.max(minWidth, Math.floor(viewport * 0.6));
+  const sidebarWidth = Math.min(maxWidth, Math.max(minWidth, width));
 
-  const displayStats = useMaxStatsForTesting
-    ? {
-        streak: 365,
-        maxStreak: 365,
-        daysWithCommits: 365,
-        mergedPRs: 999,
-        totalCommits: 9999,
-        previousPeriodCommits: 9999,
-        growthVelocityPct: 999.9,
-      }
-    : {
-        streak,
-        maxStreak,
-        daysWithCommits,
-        mergedPRs,
-        totalCommits,
-        previousPeriodCommits,
-        growthVelocityPct,
-      };
+  useEffect(() => {
+    const resize = () => setViewport(window.innerWidth);
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+
+  function resizeSidebar(value: number) {
+    setWidth(Math.min(maxWidth, Math.max(minWidth, value)));
+  }
+
+  const week = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date();
+    date.setUTCDate(date.getUTCDate() + index - 6);
+    const key = date.toISOString().slice(0, 10);
+    return { key, day: date.toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" }),
+      count: commitDays.find(day => day.date === key)?.count ?? 0 };
+  });
+
+  useEffect(() => {
+    function search(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      setCollapsed(false);
+      requestAnimationFrame(() => document.getElementById("activity-search")?.focus());
+    }
+    window.addEventListener("keydown", search);
+    return () => window.removeEventListener("keydown", search);
+  }, []);
 
   return (
-    <Box position="relative" height="100vh" width="100vw" bg="#022222">
-      <Box
-        position="absolute"
-        top="12px"
-        left="50%"
-        transform="translateX(-50%)"
-        width={{ base: "calc(100% - 24px)", md: "560px" }}
-        zIndex={2}
-      >
-        <Flex gap={2} align="center">
-          <ProfileSearchInput
-            token={token}
-            onViewProfile={onViewProfile}
-            placeholder="Username or GitHub profile URL"
-            inputBg="rgba(3, 10, 10, 0.9)"
-            inputBorderColor="whiteAlpha.300"
-            buttonLabel="View"
-            size="xs"
-          />
-          {isViewingOtherProfile && (
-            <Button size="xs" variant="subtle" onClick={onShowMyProfile}>
-              Return
-            </Button>
+    <div className="dashboard">
+      <header>
+        <Brand />
+        <ProfileSearchInput token={token} onViewProfile={onViewProfile} />
+        <nav>
+          <ThemeToggle />
+          {isViewingOtherProfile && <button onClick={onShowMyProfile}>My tree</button>}
+          <button onClick={onLogout}>{exitLabel}</button>
+        </nav>
+      </header>
+      <main>
+        <aside className={collapsed ? "collapsed" : ""} style={{ width: collapsed ? 52 : sidebarWidth }}>
+          <button className="sidebar-toggle" aria-controls="sidebar" aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={() => setCollapsed(!collapsed)}>
+            <FiSidebar />
+          </button>
+          <div id="sidebar" hidden={collapsed}>
+            <div className="identity">
+              <Avatar.Root size="lg">
+                <Avatar.Fallback name={username} />
+                <Avatar.Image src={avatarUrl || `https://github.com/${username}.png?size=96`} />
+              </Avatar.Root>
+              <div>
+                <h1>{username}</h1>
+                <p>{streak ? `${streak}-day streak` : "No active streak"} • {totalCommits} commits in 30 days</p>
+              </div>
+            </div>
+            <section className="week">
+              <h2>Last 7 days</h2>
+              <ol>
+                {week.map(({ key, day, count }) => (
+                  <li key={key} title={`${key} • ${count} commits`}>
+                    {day}<span className={count ? "coded" : ""}>{count || "·"}</span>
+                  </li>
+                ))}
+              </ol>
+            </section>
+            <details className="summary">
+              <summary>Last 30 days</summary>
+              <dl>
+                <StatsCard value={totalCommits.toLocaleString()} label="Commits" />
+                <StatsCard value={daysWithCommits} label="Active days" />
+                <StatsCard value={streak} label="Streak" />
+                <StatsCard value={mergedPRs ?? "N/A"} label="Merged PRs" />
+                <StatsCard value={maxStreak} label="Best streak" />
+                <StatsCard value={`${growthVelocityPct > 0 ? "+" : ""}${growthVelocityPct.toFixed(1)}%`} label="vs prior 30 days" />
+              </dl>
+            </details>
+            <ActivityList commitDays={commitDays} />
+          </div>
+          {!collapsed && (
+            <div className="resize-handle" role="separator" aria-label="Resize sidebar"
+              aria-orientation="vertical" aria-controls="sidebar" tabIndex={0}
+              aria-valuenow={sidebarWidth} aria-valuemin={minWidth} aria-valuemax={maxWidth}
+              onPointerDown={event => {
+                event.preventDefault();
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={event => {
+                if (event.currentTarget.hasPointerCapture(event.pointerId)) resizeSidebar(event.clientX);
+              }}
+              onLostPointerCapture={() => localStorage.setItem("sidebar-width", String(sidebarWidth))}
+              onKeyDown={event => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                resizeSidebar(sidebarWidth + (event.key === "ArrowLeft" ? -16 : 16));
+              }}
+              onBlur={() => localStorage.setItem("sidebar-width", String(sidebarWidth))}
+            />
           )}
-        </Flex>
-      </Box>
-
-      <Flex
-        direction="column"
-        position="absolute"
-        display={{ base: "none", xl: "flex" }}
-        left={6}
-        top={40}
-        bottom={40}
-        width="375px"
-        p={4}
-        bg="rgba(3, 10, 10, 0.85)"
-        borderRadius="lg"
-        boxShadow="lg"
-        justify="space-between"
-        overflow="visible"
-        zIndex={1}
-      >
-        <Stack flex={1} minH={0} overflow="hidden">
-          <Flex align="center" gap={3}>
-            <Avatar.Root size="md">
-              <Avatar.Fallback name={username} />
-              {avatarUrl && <Avatar.Image src={avatarUrl} />}
-              <Float placement="bottom-end" offsetX="1" offsetY="1">
-                <Circle
-                  bg="green.500"
-                  size="8px"
-                  outline="0.2em solid"
-                  outlineColor="bg"
-                />
-              </Float>
-            </Avatar.Root>
-            <Stack gap="0" align="flex-start" minW={0}>
-              <Text fontWeight="bold" textAlign="left" lineClamp={1} lineHeight="1">
-                {username}
-              </Text>
-              <Text
-                color="fg.muted"
-                textStyle="sm"
-                textAlign="left"
-                lineClamp={1}
-								lineHeight={1.5}
-              >
-                {email}
-              </Text>
-            </Stack>
-          </Flex>
-          <SimpleGrid columns={3} gap={3} w="full">
-            <StatsCard value={displayStats.totalCommits} label="Commits" />
-            <StatsCard value={displayStats.daysWithCommits} label="Days" />
-            <StatsCard value={displayStats.streak} label="Streak" />
-          </SimpleGrid>
-
-          <Box w="full">
-            <SearchCommits commitDays={commitDays} />
-          </Box>
-          <Box flex={1} minH={0} w="full">
-            <RepositoryViews commitDays={commitDays} />
-          </Box>
-        </Stack>
-        <Flex direction="row" w="full" gap={3}>
-          <Button flex={1}>
-            <Flex align="center" gap={2}>
-              <Icon boxSize={5}>
-                <img src="/MaterialSymbolsSettings.svg" alt="Settings" />
-              </Icon>
-              <Text fontSize="sm">Settings</Text>
-            </Flex>
-          </Button>
-          <Button flexShrink={0} onClick={onLogout}>
-            <Icon boxSize={6}>
-              <img src="/MaterialSymbolsLogoutRounded.svg" alt="Logout" />
-            </Icon>
-            <Text fontSize="sm">{exitLabel}</Text>
-          </Button>
-        </Flex>
-      </Flex>
-      <Tree
-        userId={username}
-        totalCommits={displayStats.totalCommits}
-        mergedPRs={displayStats.mergedPRs}
-        streak={displayStats.streak}
-        maxStreak={displayStats.maxStreak}
-        daysWithCommits={displayStats.daysWithCommits}
-        previousPeriodCommits={displayStats.previousPeriodCommits}
-        growthVelocityPct={displayStats.growthVelocityPct}
-        commitDays={commitDays}
-        onLoad={onTreeLoad}
-      />
-
-      {!treeLoaded && (
-        <Flex align="center" justify="center" height="full">
-          <Loading />
-        </Flex>
-      )}
-    </Box>
+        </aside>
+        <section className="canvas" aria-label="Activity tree">
+          <Tree
+            userId={username}
+            totalCommits={totalCommits}
+            mergedPRs={mergedPRs}
+            streak={streak}
+            daysWithCommits={daysWithCommits}
+            commitDays={commitDays}
+            onLoad={onTreeLoad}
+          />
+          {!treeLoaded && <Loading />}
+        </section>
+      </main>
+    </div>
   );
 }

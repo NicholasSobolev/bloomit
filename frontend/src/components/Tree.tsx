@@ -5,18 +5,15 @@ import type { CommitDay } from "../hooks/useCommitData";
 import CommitDetailsModal from "./tree/CommitDetailsModal";
 import SortModeToggle from "./tree/SortModeToggle";
 import { buildDisplayCommitGroups, getSelectedCommitDetails, sortCommitGroupsForSketch } from "../utils/commitUtils";
-import { drawLeaf, generateSkeleton, hashString, mulberry32 } from "../utils/sketchUtils";
-import type { Activity, Bounds, BranchNode, BranchSegment, LeafHit, LeafNode } from "../types/Tree.types.ts";
+import { drawLeaf, treeGeometry, generateSkeleton, hashString, mulberry32 } from "../utils/sketchUtils";
+import type { Activity, Bounds, LeafHit } from "../types/Tree.types.ts";
 
 export default function Tree({
   userId,
   totalCommits,
   mergedPRs,
   streak,
-  maxStreak,
   daysWithCommits,
-  previousPeriodCommits,
-  growthVelocityPct,
   commitDays,
   onLoad,
 }: Activity) {
@@ -41,19 +38,18 @@ export default function Tree({
   useEffect(() => {
     let p5Instance: p5 | null = null;
     let resumeTimer: ReturnType<typeof setTimeout> | null = null;
-    let cycleTimer: ReturnType<typeof setInterval> | null = null;
 
+    let observer: ResizeObserver | undefined;
     const sketch = (p: p5) => {
       const baseLen = p.map(activityScore, 0, 200, 80, 220, true);
       const bR = p.map(streak, 0, 30, 90, 180, true);
       const bG = p.map(streak, 0, 30, 55, 110, true);
       const bB = 30;
-      const leafG = p.map(daysWithCommits, 0, 30, 80, 215, true);
-      const leafR = p.map(daysWithCommits, 0, 30, 90, 35, true);
+      const leafG = p.map(daysWithCommits, 0, 30, 126, 178, true);
+      const leafR = p.map(daysWithCommits, 0, 30, 78, 64, true);
 
       const sortedDays = sortCommitGroupsForSketch(displayCommitGroups, commitSortMode);
 
-      const CYCLE_MS = 3000;
       const MINI_W = 160;
       const MINI_H = 120;
       const MINI_PAD = 12;
@@ -66,7 +62,7 @@ export default function Tree({
       const SCROLLER_W = 16;
       const SCROLLER_GAP = 8;
       const SCROLLER_HANDLE_H = 16;
-      const MIN_ZOOM = 1;
+      let minZoom = 1;
       const MAX_ZOOM = 5;
       const LEAF_HOVER_RADIUS = 20;
       const LEAF_CLICK_RADIUS = 28;
@@ -78,27 +74,23 @@ export default function Tree({
       const UI_TEXT = "#eaf4f2";
       const UI_TEXT_MUTED = "#b4cec9";
 
-      let camera = { x: 0, y: 0, zoom: 1 };
+      const camera = { x: 0, y: 0, zoom: 1 };
       let isDragging = false;
       let isScrollerDragging = false;
       let dragStart = { x: 0, y: 0 };
       let cameraAtDrag = { x: 0, y: 0 };
 
-      let activeCommitIndex = 0;
       let manualHover: LeafHit | null = null;
-      let isCyclingPaused = false;
 
-      let branches: BranchSegment[] = [];
-      let leaves: LeafNode[] = [];
+      const { branches, leaves } = treeGeometry(skeleton, baseLen);
       let commitLeafIndices: number[] = [];
       let commitLeafHits: LeafHit[] = [];
-      let commitLeafByIndex: Array<LeafHit | null> = [];
       let tooltipCtaHitbox: { x: number; y: number; w: number; h: number; commit: CommitDay } | null = null;
       let tooltipCtaHovered = false;
 
       let treeBounds: Bounds = { minX: -1, maxX: 1, minY: -1, maxY: 1 };
-      let treeBuffer: any | null = null;
-      let minimapBuffer: any | null = null;
+      let treeBuffer: p5.Graphics | null = null;
+      let minimapBuffer: p5.Graphics | null = null;
       let miniScale = 1;
       let miniOffsetX = 0;
       let miniOffsetY = 0;
@@ -121,13 +113,15 @@ export default function Tree({
       };
 
       const resetView = () => {
-        camera.x = 0;
-        camera.y = 0;
-        camera.zoom = MIN_ZOOM;
+        const { minX, minY, maxX, maxY } = treeBounds;
+        minZoom = Math.min(1, p.width / (maxX - minX), p.height / (maxY - minY));
+        camera.zoom = minZoom;
+        camera.x = -(minX + maxX) * minZoom / 2;
+        camera.y = -(minY + maxY + p.height) * minZoom / 2;
       };
 
       const setZoomAtScreenPoint = (targetZoom: number, screenX: number, screenY: number) => {
-        const newZoom = p.constrain(targetZoom, MIN_ZOOM, MAX_ZOOM);
+        const newZoom = p.constrain(targetZoom, minZoom, MAX_ZOOM);
         const wx = (screenX - p.width / 2 - camera.x) / camera.zoom;
         const wy = (screenY - p.height / 2 - camera.y) / camera.zoom;
         camera.x = screenX - p.width / 2 - wx * newZoom;
@@ -141,7 +135,7 @@ export default function Tree({
 
       const minimapRect = () => {
         const x = p.width - MINI_W - MINI_PAD;
-        const y = p.height - MINI_H - MINI_PAD;
+        const y = p.width < 600 ? p.height : p.height - MINI_H - MINI_PAD;
         return { x, y, w: MINI_W, h: MINI_H };
       };
 
@@ -168,7 +162,7 @@ export default function Tree({
         };
       };
 
-      const zoomToScrollerRatio = () => (camera.zoom - MIN_ZOOM) / (MAX_ZOOM - MIN_ZOOM);
+      const zoomToScrollerRatio = () => (camera.zoom - minZoom) / (MAX_ZOOM - minZoom);
 
       const scrollerHandleY = (scroller: { y: number; h: number }) => {
         const travel = Math.max(1, scroller.h - SCROLLER_HANDLE_H);
@@ -180,30 +174,8 @@ export default function Tree({
         const scroller = zoomScrollerRect();
         const clampedY = p.constrain(screenY, scroller.y, scroller.y + scroller.h);
         const ratio = 1 - (clampedY - scroller.y) / scroller.h;
-        const targetZoom = p.lerp(MIN_ZOOM, MAX_ZOOM, ratio);
+        const targetZoom = p.lerp(minZoom, MAX_ZOOM, ratio);
         setZoomAtScreenPoint(targetZoom, p.width / 2, p.height / 2);
-      };
-
-      const collectGeometry = (
-        nodes: BranchNode[],
-        len: number,
-        x: number,
-        y: number,
-        angleDeg: number,
-      ) => {
-        const rad = (angleDeg * Math.PI) / 180;
-        const tipX = x + len * Math.sin(rad);
-        const tipY = y - len * Math.cos(rad);
-
-        if (nodes.length === 0) {
-          leaves.push({ x: tipX, y: tipY, angle: angleDeg });
-          return;
-        }
-
-        branches.push({ x1: x, y1: y, x2: tipX, y2: tipY, len });
-        for (const node of nodes) {
-          collectGeometry(node.children, len * node.lengthRatio, tipX, tipY, angleDeg + node.angle);
-        }
       };
 
       const computeBounds = (): Bounds => {
@@ -238,7 +210,6 @@ export default function Tree({
         const total = leaves.length;
         const numCommits = sortedDays.length;
         commitLeafIndices = new Array(total).fill(-1);
-        commitLeafByIndex = new Array(numCommits).fill(null);
         if (total === 0 || numCommits === 0) return;
 
         const used = new Set<number>();
@@ -265,7 +236,6 @@ export default function Tree({
             commit: sortedDays[commitIdx],
           };
           commitLeafHits.push(hit);
-          commitLeafByIndex[commitIdx] = hit;
         }
       };
 
@@ -284,7 +254,7 @@ export default function Tree({
           treeBuffer.line(branch.x1, branch.y1, branch.x2, branch.y2);
         }
 
-        const drawLeafAtIndex = (i: number) => {
+        const drawLeafAtIndex = (i: number, treeBuffer: p5.Graphics) => {
           const leaf = leaves[i];
           const commitIdx = commitLeafIndices[i] ?? -1;
           const isCommitLeaf = commitIdx !== -1;
@@ -298,14 +268,15 @@ export default function Tree({
             treeBuffer.circle(0, 0, 30);
           }
 
+          const light = Math.sin(leaf.angle + i) * 24;
           drawLeaf(
             treeBuffer,
             leaf.angle,
             isCommitLeaf ? 1.2 : 0.85,
-            isCommitLeaf ? 100 : leafR,
-            isCommitLeaf ? 210 : leafG,
-            isCommitLeaf ? 80 : 55,
-            isCommitLeaf ? 220 : 110,
+            isCommitLeaf ? 204 : leafR + light,
+            isCommitLeaf ? 255 : leafG + light,
+            isCommitLeaf ? 118 : 43 + light / 2,
+            isCommitLeaf ? 235 : 145,
           );
 
           if (isCommitLeaf) {
@@ -319,12 +290,12 @@ export default function Tree({
 
         for (let i = 0; i < leaves.length; i++) {
           if ((commitLeafIndices[i] ?? -1) !== -1) continue;
-          drawLeafAtIndex(i);
+          drawLeafAtIndex(i, treeBuffer);
         }
 
         for (let i = 0; i < leaves.length; i++) {
           if ((commitLeafIndices[i] ?? -1) === -1) continue;
-          drawLeafAtIndex(i);
+          drawLeafAtIndex(i, treeBuffer);
         }
 
         treeBuffer.pop();
@@ -346,7 +317,7 @@ export default function Tree({
         minimapBuffer.push();
         minimapBuffer.translate(miniOffsetX, miniOffsetY);
         minimapBuffer.scale(miniScale);
-        minimapBuffer.stroke(90, 145, 80, 170);
+        minimapBuffer.stroke(bR, bG, bB, 210);
 
         for (const branch of branches) {
           minimapBuffer.strokeWeight(p.map(branch.len, 10, 220, 0.5, 4, true));
@@ -373,18 +344,11 @@ export default function Tree({
       };
 
       const rebuildCaches = () => {
-        branches = [];
-        leaves = [];
-        collectGeometry(skeleton, baseLen, 0, 0, 0);
         treeBounds = computeBounds();
+        resetView();
         buildCommitAssignment();
         drawTreeBuffer();
         buildMinimapBuffer();
-      };
-
-      const activeLeaf = (): LeafHit | null => {
-        if (manualHover) return manualHover;
-        return commitLeafByIndex[activeCommitIndex] ?? null;
       };
 
       const drawActiveLeafOverlay = (leaf: LeafHit) => {
@@ -420,7 +384,14 @@ export default function Tree({
               current = next;
             } else {
               if (current) wrapped.push(current);
-              current = word;
+              current = "";
+              for (const char of word) {
+                if (p.textWidth(current + char) > maxWidth) {
+                  wrapped.push(current);
+                  current = "";
+                }
+                current += char;
+              }
             }
           }
 
@@ -430,10 +401,15 @@ export default function Tree({
 
         p.textSize(14);
         const previewMessage = commit.commits?.[0]?.message || commit.message;
-        const headerLine = `${commit.date} · ${commit.count} commit${commit.count > 1 ? "s" : ""}`;
+        const count = `${commit.count} commit${commit.count > 1 ? "s" : ""}`;
+        let title = commit.date;
+        while (title.length && p.textWidth(`${title}… · ${count}`) > boxW - pad * 2) {
+          title = title.slice(0, -1);
+        }
+        const headerLine = `${title}${title === commit.date ? "" : "…"} · ${count}`;
         const wrappedMessageLines = wrapLine(previewMessage, boxW - pad * 2);
         const ctaLine = commit.count > 1 ? "Click to view all commits" : "Click to view commit details";
-        const maxBoxH = Math.max(120, p.height - 16);
+        const maxBoxH = Math.min(160, Math.max(120, p.height - 16));
         const maxMessageLines = Math.max(1, Math.floor((maxBoxH - pad * 2 - lineH - ctaGap - ctaLineH) / lineH));
         const messageLines = wrappedMessageLines.slice(0, maxMessageLines);
 
@@ -540,7 +516,11 @@ export default function Tree({
         p.noFill();
         p.stroke(UI_ACCENT);
         p.strokeWeight(1.2);
-        p.rect(rx, ry, rw, rh, 2);
+        const left = Math.max(rx, mx);
+        const top = Math.max(ry, my);
+        const right = Math.min(rx + rw, mx + MINI_W);
+        const bottom = Math.min(ry + rh, my + MINI_H);
+        if (right > left && bottom > top) p.rect(left, top, right - left, bottom - top, 2);
       };
 
       const drawZoomControls = () => {
@@ -580,54 +560,6 @@ export default function Tree({
         p.rect(scroller.x + 2, handleY, scroller.w - 4, SCROLLER_HANDLE_H, 4);
       };
 
-      const drawCoordinates = () => {
-        const worldCenterX = -camera.x / camera.zoom;
-        const worldCenterY = -camera.y / camera.zoom - p.height / 2;
-        const buttons = zoomButtonsRect();
-        p.noStroke();
-        p.fill(UI_TEXT_MUTED);
-        p.textSize(12);
-        p.textAlign(p.RIGHT, p.BOTTOM);
-        p.text(
-          `x: ${worldCenterX.toFixed(1)}  y: ${worldCenterY.toFixed(1)}`,
-          buttons.minus.x + buttons.minus.w,
-          buttons.plus.y - 8,
-        );
-      };
-
-      const drawStatsPanel = () => {
-        const growthSign = growthVelocityPct >= 0 ? "+" : "";
-        const velocityValue = `${growthSign}${growthVelocityPct.toFixed(1)}%`;
-        const panelRightX = p.width - 12;
-        const labelX = panelRightX - 218;
-        const panelY = 12;
-        const lineH = 16;
-        const rows: Array<{ label: string; value: string; color?: string }> = [
-          { label: "Streak", value: `${streak}` },
-          { label: "Max Streak", value: `${maxStreak}` },
-          { label: "Days with Commits", value: `${daysWithCommits}` },
-          { label: "Merged Pull Requests", value: `${mergedPRs}` },
-          { label: "Number of Commits", value: `${totalCommits}` },
-          {
-            label: "Velocity vs last month",
-            value: velocityValue,
-            color: growthVelocityPct >= 0 ? "#8ee8a7" : "#f3a1a1",
-          },
-        ];
-
-        p.noStroke();
-        p.textSize(13);
-        rows.forEach((row, i) => {
-          const y = panelY + i * lineH;
-          p.fill(UI_TEXT_MUTED);
-          p.textAlign(p.LEFT, p.TOP);
-          p.text(`${row.label}:`, labelX, y);
-          p.fill(row.color || UI_TEXT);
-          p.textAlign(p.RIGHT, p.TOP);
-          p.text(row.value, panelRightX, y);
-        });
-      };
-
       const drawBackgroundGrid = () => {
         const vis = viewportWorldRect();
         const minPxGap = 26;
@@ -648,20 +580,19 @@ export default function Tree({
 
         for (let x = startX; x <= endX; x += step) {
           const isMajor = Math.abs(x % majorStep) < 0.0001;
-          p.stroke(isMajor ? "rgba(178, 214, 207, 0.12)" : "rgba(178, 214, 207, 0.06)");
+          p.stroke(isMajor ? "rgba(137, 131, 116, 0.17)" : "rgba(137, 131, 116, 0.085)");
           p.line(x, startY, x, endY);
         }
 
         for (let y = startY; y <= endY; y += step) {
           const isMajor = Math.abs(y % majorStep) < 0.0001;
-          p.stroke(isMajor ? "rgba(178, 214, 207, 0.12)" : "rgba(178, 214, 207, 0.06)");
+          p.stroke(isMajor ? "rgba(137, 131, 116, 0.17)" : "rgba(137, 131, 116, 0.085)");
           p.line(startX, y, endX, y);
         }
       };
 
       const drawScene = () => {
         p.clear();
-        p.background("#022222");
         tooltipCtaHitbox = null;
         tooltipCtaHovered = false;
 
@@ -676,23 +607,25 @@ export default function Tree({
           p.image(treeBuffer, treeBounds.minX, treeBounds.minY);
         }
 
-        const active = activeLeaf();
-        if (active) {
-          drawActiveLeafOverlay(active);
-        }
+        if (manualHover) drawActiveLeafOverlay(manualHover);
         p.pop();
 
-        const tooltipLeaf = activeLeaf();
-        if (tooltipLeaf) drawTooltip(tooltipLeaf);
-        drawStatsPanel();
-        drawMinimap();
+        if (manualHover) drawTooltip(manualHover);
+        if (p.width >= 600) drawMinimap();
         drawZoomControls();
-        drawCoordinates();
       };
 
       p.setup = () => {
         if (!sketchRef.current) return;
         p.createCanvas(sketchRef.current.offsetWidth, sketchRef.current.offsetHeight);
+        observer = new ResizeObserver(([entry]) => {
+          const { width, height } = entry.contentRect;
+          if (!width || !height || (p.width === Math.floor(width) && p.height === Math.floor(height))) return;
+          p.resizeCanvas(Math.floor(width), Math.floor(height), true);
+          resetView();
+          requestRedraw();
+        });
+        observer.observe(sketchRef.current);
         p.angleMode(p.DEGREES);
         rebuildCaches();
 
@@ -704,33 +637,21 @@ export default function Tree({
         p.noLoop();
         requestRedraw();
 
-        cycleTimer = setInterval(() => {
-          if (isCyclingPaused || sortedDays.length === 0) return;
-          activeCommitIndex = (activeCommitIndex + 1) % sortedDays.length;
-          requestRedraw();
-        }, CYCLE_MS);
       };
 
       p.draw = () => {
         drawScene();
       };
 
-      p.windowResized = () => {
-        if (!sketchRef.current) return;
-        p.resizeCanvas(sketchRef.current.offsetWidth, sketchRef.current.offsetHeight);
-        rebuildCaches();
-        requestRedraw();
-      };
-
-      // @ts-ignore
       p.mouseWheel = (event: WheelEvent) => {
-        if (p.mouseX < 0 || p.mouseX > p.width || p.mouseY < 0 || p.mouseY > p.height) return;
-        applyZoomAtScreenPoint(event.deltaY < 0 ? 1.1 : 0.9, p.mouseX, p.mouseY);
+        if (event.target !== sketchRef.current?.querySelector("canvas")) return;
+        applyZoomAtScreenPoint(event.deltaY < 0 ? 1.1 : 0.9, event.offsetX, event.offsetY);
         requestRedraw();
         return false;
       };
 
       p.mousePressed = () => {
+        if (p.mouseX < 0 || p.mouseX > p.width || p.mouseY < 0 || p.mouseY >= p.height) return;
         if (
           tooltipCtaHitbox &&
           p.mouseX >= tooltipCtaHitbox.x &&
@@ -840,25 +761,23 @@ export default function Tree({
         const ctaHoverChanged = ctaHoveredNow !== tooltipCtaHovered;
         tooltipCtaHovered = ctaHoveredNow;
 
-        if (found) {
+        if (found || ctaHoveredNow) {
           if (resumeTimer) {
             clearTimeout(resumeTimer);
             resumeTimer = null;
           }
-          manualHover = found;
-          isCyclingPaused = true;
-        } else if (isCyclingPaused && !resumeTimer) {
+          manualHover = found ?? manualHover;
+        } else if (manualHover && !resumeTimer) {
           resumeTimer = setTimeout(() => {
             manualHover = null;
-            isCyclingPaused = false;
             resumeTimer = null;
             requestRedraw();
           }, 2000);
         }
 
-        if (changed || ctaHoverChanged) requestRedraw();
+        if ((changed && found) || ctaHoverChanged) requestRedraw();
 
-        if (ctaHoveredNow) {
+        if (ctaHoveredNow || found) {
           p.cursor(p.HAND);
         } else {
           p.cursor(p.ARROW);
@@ -881,11 +800,11 @@ export default function Tree({
     }
 
     return () => {
+      observer?.disconnect();
       p5Instance?.remove();
       p5Instance = null;
       loadedRef.current = false;
       if (resumeTimer) clearTimeout(resumeTimer);
-      if (cycleTimer) clearInterval(cycleTimer);
     };
   }, [
     skeleton,
@@ -894,8 +813,6 @@ export default function Tree({
     daysWithCommits,
     displayCommitGroups,
     commitSortMode,
-    growthVelocityPct,
-    previousPeriodCommits,
     totalCommits,
     onLoad,
   ]);

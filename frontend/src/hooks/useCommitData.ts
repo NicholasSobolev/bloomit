@@ -37,11 +37,10 @@ export const useCommitData = (
     const fetchData = async () => {
       setIsLoading(true);
       try {
-        const params: Record<string, string> = { username };
-        if (token) {
-          params.token = token;
-        }
-        const res = await axios.get(`${apiBaseUrl}/commit_activity`, { params });
+        const res = await axios.get(`${apiBaseUrl}/commit_activity`, {
+          params: { username },
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
         setStreak(res.data.streak);
         setMaxStreak(res.data.max_streak);
         setDaysWithCommits(res.data.days_with_commits.length);
@@ -50,8 +49,7 @@ export const useCommitData = (
         setPreviousPeriodCommits(res.data.previous_period_commits ?? 0);
         setGrowthVelocityPct(res.data.growth_velocity_pct ?? 0);
         setCommitDays(res.data.commit_days ?? []);
-      } catch (error) {
-        console.error("Error fetching commits:", error);
+      } catch {
         toaster.create({
           title: "Error",
           description: "Failed to fetch commit data.",
