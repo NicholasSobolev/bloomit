@@ -1,60 +1,64 @@
+import { apiBaseUrl } from "../api";
 import { Avatar } from "@chakra-ui/react";
 import Brand from "./Brand";
 import ThemeToggle from "./ThemeToggle";
 import Tree from "./Tree";
 import Loading from "./Loading";
 import StatsCard from "./tree/StatsCard";
-import { useEffect, useState } from "react";
-import { FiSidebar } from "react-icons/fi";
+import { useCallback, useEffect, useState } from "react";
+import { FaFire } from "react-icons/fa";
+import { FiArrowLeft, FiSidebar } from "react-icons/fi";
 import ActivityList from "./tree/ActivityList";
 import ProfileSearchInput from "./ProfileSearchInput";
 
-import type { CommitDay } from "../hooks/useCommitData";
+import { type CommitDay, useCommitData } from "../hooks/useCommitData";
+import { dateBefore, readCheckIns, summarizeActivity, type CheckIns } from "../utils/activity";
+import CheckIn from "./CheckIn";
+import { toaster } from "./ui/toast";
+
+const noCommits: CommitDay[] = [];
 
 interface LoggedInViewProps {
-  token: string | null;
+  signedIn: boolean;
   username: string;
-  viewerUsername: string;
+  ownTree: boolean;
   avatarUrl: string;
-  streak: number;
-  maxStreak: number;
-  daysWithCommits: number;
-  mergedPRs: number;
-  totalCommits: number;
-  growthVelocityPct: number;
-  commitDays: CommitDay[];
-  treeLoaded: boolean;
-  onTreeLoad: () => void;
   onViewProfile: (username: string) => void;
-  onShowMyProfile: () => void;
+  onShowMyProfile?: () => void;
   onLogout: () => void;
-  exitLabel: string;
 }
 
 export default function LoggedInView({
-  token,
+  signedIn,
   username,
-  viewerUsername,
+  ownTree,
   avatarUrl,
-  streak,
-  maxStreak,
-  daysWithCommits,
-  mergedPRs,
-  totalCommits,
-  growthVelocityPct,
-  commitDays,
-  treeLoaded,
-  onTreeLoad,
   onViewProfile,
   onShowMyProfile,
   onLogout,
-  exitLabel,
 }: LoggedInViewProps) {
-  const isViewingOtherProfile = !!viewerUsername && username !== viewerUsername;
+  const { today, data, isLoading, failed, retry } = useCommitData(username);
+  const commitDays = data?.commit_days ?? noCommits;
+  const [treeLoaded, setTreeLoaded] = useState(false);
+  const onTreeLoad = useCallback(() => setTreeLoaded(true), []);
+  const storageKey = username ? `bloomit:check-ins:github:${username.toLowerCase()}` : "bloomit:check-ins:guest";
+  const [checkIns, setCheckIns] = useState<CheckIns>(() => ownTree ? readCheckIns(storageKey) : {});
+  const { activeDays, activeDaysThisMonth, streak, maxStreak, dates } =
+    summarizeActivity(today, commitDays.map(day => day.date), checkIns, data?.today === today && data.active_before_window);
+
+  function saveCheckIns(next: CheckIns) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      setCheckIns(next);
+    } catch {
+      toaster.create({ title: "Could not save check-ins in this browser.", type: "error" });
+    }
+  }
 
   const [collapsed, setCollapsed] = useState(false);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("sidebar-width")) || 380);
   const [viewport, setViewport] = useState(window.innerWidth);
+  const compact = collapsed && viewport > 800;
   const minWidth = 320;
   const maxWidth = Math.max(minWidth, Math.floor(viewport * 0.6));
   const sidebarWidth = Math.min(maxWidth, Math.max(minWidth, width));
@@ -70,14 +74,21 @@ export default function LoggedInView({
   }
 
   const week = Array.from({ length: 7 }, (_, index) => {
-    const date = new Date();
-    date.setUTCDate(date.getUTCDate() + index - 6);
-    const key = date.toISOString().slice(0, 10);
-    return { key, day: date.toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" }),
-      count: commitDays.find(day => day.date === key)?.count ?? 0 };
+    const key = dateBefore(today, 6 - index);
+    return {
+      key,
+      day: new Date(key).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" }),
+      count: commitDays.find(day => day.date === key)?.count ?? 0,
+      checkedIn: Object.hasOwn(checkIns, key),
+    };
   });
 
+  const streakLabel = streak
+    ? `${streak}-day streak${dates.has(today) ? "" : ", code today to keep it going"}`
+    : `${activeDaysThisMonth} active ${activeDaysThisMonth === 1 ? "day" : "days"} this month`;
+
   useEffect(() => {
+    if (!username) return;
     function search(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return;
       event.preventDefault();
@@ -86,20 +97,34 @@ export default function LoggedInView({
     }
     window.addEventListener("keydown", search);
     return () => window.removeEventListener("keydown", search);
-  }, []);
+  }, [username]);
+
+  if (isLoading && !data) return <Loading />;
 
   return (
     <div className="dashboard">
       <header>
         <Brand />
-        <ProfileSearchInput token={token} onViewProfile={onViewProfile} />
+        {apiBaseUrl && <ProfileSearchInput onViewProfile={onViewProfile} />}
         <nav>
           <ThemeToggle />
-          {isViewingOtherProfile && <button onClick={onShowMyProfile}>My tree</button>}
-          <button onClick={onLogout}>{exitLabel}</button>
+          {onShowMyProfile ? (
+            <button className="return-tree" onClick={onShowMyProfile}>
+              <FiArrowLeft /> Back to my tree
+            </button>
+          ) : (
+            <button onClick={onLogout}>{signedIn ? "Logout" : "Back"}</button>
+          )}
         </nav>
       </header>
-      <main>
+      {failed && (
+        <div className="activity-error" role="alert">
+          <p>Couldn’t load GitHub activity for {username}.{data && ` Showing results from ${data.today}.`}</p>
+          <button onClick={retry} disabled={isLoading}>{isLoading ? "Retrying…" : "Retry"}</button>
+          {!data && ownTree && <CheckIn today={today} entries={checkIns} onChange={saveCheckIns} />}
+        </div>
+      )}
+      {(!username || data) && <main>
         <aside className={collapsed ? "collapsed" : ""} style={{ width: collapsed ? 52 : sidebarWidth }}>
           <button className="sidebar-toggle" aria-controls="sidebar" aria-expanded={!collapsed}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -107,23 +132,30 @@ export default function LoggedInView({
             onClick={() => setCollapsed(!collapsed)}>
             <FiSidebar />
           </button>
-          <div id="sidebar" hidden={collapsed}>
-            <div className="identity">
-              <Avatar.Root size="lg">
-                <Avatar.Fallback name={username} />
-                <Avatar.Image src={avatarUrl || `https://github.com/${username}.png?size=96`} />
+          <div id="sidebar">
+            <div className="identity" title={compact ? `${username || "My tree"} · ${streak}-day streak` : undefined}>
+              <Avatar.Root size={compact ? "sm" : "lg"}>
+                <Avatar.Fallback name={username || "My tree"} />
+                <Avatar.Image alt={username || "My tree"} src={username ? avatarUrl || `https://github.com/${username}.png?size=96` : "/sprout.svg"} />
               </Avatar.Root>
-              <div>
-                <h1>{username}</h1>
-                <p>{streak ? `${streak}-day streak` : "No active streak"} • {totalCommits} commits in 30 days</p>
-              </div>
+              {compact ? (
+                <span className="compact-streak" aria-label={`${streak}-day streak`}>
+                  <FaFire aria-hidden /> {streak}
+                </span>
+              ) : (
+                <div>
+                  <h1>{username || "My tree"}</h1>
+                  <p>{streakLabel}</p>
+                </div>
+              )}
             </div>
+            {ownTree && <CheckIn today={today} entries={checkIns} onChange={saveCheckIns} />}
             <section className="week">
               <h2>Last 7 days</h2>
               <ol>
-                {week.map(({ key, day, count }) => (
-                  <li key={key} title={`${key} • ${count} commits`}>
-                    {day}<span className={count ? "coded" : ""}>{count || "·"}</span>
+                {week.map(({ key, day, count, checkedIn }) => (
+                  <li key={key} title={`${key} • ${count} commits${checkedIn ? ", checked in" : ""}`}>
+                    {day}<span className={count || checkedIn ? "coded" : ""}>{count || (checkedIn ? "✓" : "·")}</span>
                   </li>
                 ))}
               </ol>
@@ -131,15 +163,15 @@ export default function LoggedInView({
             <details className="summary">
               <summary>Last 30 days</summary>
               <dl>
-                <StatsCard value={totalCommits.toLocaleString()} label="Commits" />
-                <StatsCard value={daysWithCommits} label="Active days" />
+                {data && <StatsCard value={data.total_commits.toLocaleString()} label="Commits" />}
+                <StatsCard value={activeDays} label="Active days" />
                 <StatsCard value={streak} label="Streak" />
-                <StatsCard value={mergedPRs ?? "N/A"} label="Merged PRs" />
+                {data && <StatsCard value={data.merged_prs ?? "N/A"} label="Merged PRs" />}
                 <StatsCard value={maxStreak} label="Best streak" />
-                <StatsCard value={`${growthVelocityPct > 0 ? "+" : ""}${growthVelocityPct.toFixed(1)}%`} label="vs prior 30 days" />
+                {data && <StatsCard value={`${data.growth_velocity_pct > 0 ? "+" : ""}${data.growth_velocity_pct.toFixed(1)}%`} label="vs prior 30 days" />}
               </dl>
             </details>
-            <ActivityList commitDays={commitDays} />
+            {username && <ActivityList commitDays={commitDays} />}
           </div>
           {!collapsed && (
             <div className="resize-handle" role="separator" aria-label="Resize sidebar"
@@ -164,17 +196,15 @@ export default function LoggedInView({
         </aside>
         <section className="canvas" aria-label="Activity tree">
           <Tree
-            userId={username}
-            totalCommits={totalCommits}
-            mergedPRs={mergedPRs}
+            userId={username || "guest"}
             streak={streak}
-            daysWithCommits={daysWithCommits}
+            activeDays={activeDays}
             commitDays={commitDays}
             onLoad={onTreeLoad}
           />
           {!treeLoaded && <Loading />}
         </section>
-      </main>
+      </main>}
     </div>
   );
 }

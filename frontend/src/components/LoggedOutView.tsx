@@ -1,3 +1,4 @@
+import { apiBaseUrl, loginConfigError } from "../api";
 import { useRef } from "react";
 import { FaGithub } from "react-icons/fa";
 import { FiArrowUpRight, FiX } from "react-icons/fi";
@@ -7,11 +8,12 @@ import ThemeToggle from "./ThemeToggle";
 import ProfileSearchInput from "./ProfileSearchInput";
 
 interface LoggedOutViewProps {
+  onStart: () => void;
   onLogin: () => void;
   onViewProfile: (username: string) => void;
 }
 
-export default function LoggedOutView({ onLogin, onViewProfile }: LoggedOutViewProps) {
+export default function LoggedOutView({ onStart, onLogin, onViewProfile }: LoggedOutViewProps) {
   const help = useRef<HTMLDialogElement>(null);
 
   return (
@@ -29,13 +31,22 @@ export default function LoggedOutView({ onLogin, onViewProfile }: LoggedOutViewP
       <main className="hero">
         <section>
           <h1>Grow a steady<br />coding habit.</h1>
-          <p>See your GitHub commits grow into a tree. Track the days you code and pick up where you left off.</p>
+          <p>Grow your tree with GitHub commits or daily check-ins. Tutorials and practice count too.</p>
           <div className="actions">
-            <button className="login" onClick={onLogin}>
+            {!loginConfigError && <button className="login" onClick={onLogin}>
               <FaGithub size={22} /> Continue with GitHub
+            </button>}
+            <button className={!loginConfigError ? "start-local" : "login"} onClick={onStart}>
+              Start without GitHub
             </button>
-            <div className="divider">or explore a public profile</div>
-            <ProfileSearchInput onViewProfile={onViewProfile} />
+            {loginConfigError && <p role="alert">GitHub login is unavailable. {loginConfigError}</p>}
+            {apiBaseUrl && (
+              <>
+                <div className="divider">or explore a public profile</div>
+                <ProfileSearchInput onViewProfile={onViewProfile} />
+              </>
+
+            )}
           </div>
         </section>
         <GrowingTree />
@@ -43,8 +54,8 @@ export default function LoggedOutView({ onLogin, onViewProfile }: LoggedOutViewP
       <dialog ref={help} aria-labelledby="help-title">
         <button aria-label="Close" onClick={() => help.current?.close()}><FiX /></button>
         <h2 id="help-title">How it works</h2>
-        <p>Sign in with GitHub to see your tree, or enter a username or profile URL to explore public activity.</p>
-        <p>Commits and merged pull requests grow the branches. Active days and streaks change the colors.</p>
+        <p>Start without GitHub or sign in to include commits. Use “I coded today” to log practice and optionally note what you learned. Check-ins stay in this browser.</p>
+        <p>Your tree grows once per active day in the last 30 days. A check-in, a commit, or both count as one day. Merged pull requests only appear in your stats.</p>
         <p>Group commits by date or repository, then select a highlighted leaf to see the details.</p>
       </dialog>
     </div>

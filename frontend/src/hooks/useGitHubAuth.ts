@@ -1,140 +1,133 @@
 import { useState, useEffect, useRef } from "react";
 import axios from "axios";
-import { toaster } from "@/components/ui/toaster";
+import { toaster } from "@/components/ui/toast";
+import { api, clientId, loginConfigError } from "../api";
+
+const stateKey = "bloomit:oauth-state";
+
+interface GitHubUser {
+  login: string;
+  avatar_url: string;
+}
 
 export const useGitHubAuth = () => {
-  const [token, setToken] = useState<string | null>(null);
-  const [username, setUsername] = useState("");
-  const [avatarUrl, setAvatarUrl] = useState("");
-  const [email, setEmail] = useState("");
+  const [user, setUser] = useState<GitHubUser | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
-  const processedCodeRef = useRef(false);
-  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
+  const initialized = useRef(false);
+  const [loginError, setLoginError] = useState("");
 
+  // The callback can fail before the toast provider has mounted.
   useEffect(() => {
-    const stored = localStorage.getItem("token");
-    if (stored && stored.startsWith("gho_")) {
-      setToken(stored);
-    } else {
-      localStorage.removeItem("token");
+    if (loginError && !isInitializing) {
+      toaster.create({ title: "Login error", description: loginError, type: "error" });
+      setLoginError("");
     }
-    setIsInitializing(false);
-  }, []);
+  }, [loginError, isInitializing]);
 
-  const login = () => {
-    const clientId = import.meta.env.VITE_GITHUB_CLIENT_ID;
-    window.location.href = `https://github.com/login/oauth/authorize?client_id=${clientId}&scope=repo`;
+  const login = async () => {
+    if (loginConfigError) {
+      setLoginError(loginConfigError);
+      return;
+    }
+    try {
+      const { data } = await api.get<{ redirect_uri: string }>("/auth/config", { timeout: 10000 });
+      if (new URL(data.redirect_uri).origin !== window.location.origin) {
+        setLoginError("Open Bloomit at its configured GitHub callback origin before signing in.");
+        return;
+      }
+      const state = crypto.randomUUID();
+      sessionStorage.setItem(stateKey, state);
+      const params = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: data.redirect_uri,
+        state,
+      });
+      window.location.assign(`https://github.com/login/oauth/authorize?${params}`);
+    } catch (error) {
+      if (axios.isAxiosError(error) && error.response?.status === 404) {
+        setLoginError("The API is missing /auth/config. Restart the Bloomit backend and try again.");
+        return;
+      }
+      setLoginError("Unable to start GitHub login. Check the API connection and try again.");
+    }
   };
 
-  // exchange code for token and fetch user data
   useEffect(() => {
-    const currentUrl = new URL(window.location.href);
-    const urlParams = currentUrl.searchParams;
-    const code = urlParams.get("code");
-    if (urlParams.has("code") || urlParams.get("iss") === "https://github.com/login/oauth") {
-      urlParams.delete("code");
-      urlParams.delete("state");
-      urlParams.delete("iss");
-      window.history.replaceState(window.history.state, "", currentUrl);
-    }
+    // React Strict Mode can run this effect twice. Consume the callback only once.
+    if (initialized.current) return;
+    initialized.current = true;
 
-    const stored = localStorage.getItem("token");
-    if (!code || stored?.startsWith("gho_") || processedCodeRef.current) return;
-    processedCodeRef.current = true;
-
-    const getToken = async () => {
-      setIsInitializing(true);
-      try {
-        const res = await axios.post(`${apiBaseUrl}/auth`, { code });
-        const newToken = res.data.access_token;
-        if (!newToken) {
-          throw new Error("No access token received!");
+    async function initialize() {
+      const url = new URL(window.location.href);
+      const params = url.searchParams;
+      const code = params.get("code");
+      const callback = params.has("code") || params.has("error") || params.get("iss") === "https://github.com/login/oauth";
+      if (callback) {
+        const expected = sessionStorage.getItem(stateKey);
+        const valid = !!expected && params.getAll("state").length === 1 && params.get("state") === expected;
+        sessionStorage.removeItem(stateKey);
+        const denied = params.has("error");
+        for (const key of ["code", "state", "iss", "error", "error_description", "error_uri"]) {
+          params.delete(key);
         }
-        setToken(newToken);
-        localStorage.setItem("token", newToken);
-        try {
-          const userRes = await axios.get("https://api.github.com/user", {
-            headers: { Authorization: `Bearer ${newToken}` },
-          });
-          setUsername(userRes.data.login);
-          setAvatarUrl(userRes.data.avatar_url);
-          setEmail(userRes.data.email || userRes.data.company || "");
-        } catch (err) {
-          if (axios.isAxiosError(err) && err.response?.status === 401) {
-            console.warn("Token expired, logging out");
-            setToken(null);
-            localStorage.removeItem("token");
-          } else {
-            toaster.create({
-              title: "Error",
-              description: "Failed to fetch user data.",
-              type: "error",
-            });
-          }
+        window.history.replaceState(window.history.state, "", url);
+        if (!valid) {
+          setLoginError("GitHub login could not be verified. Please sign in again.");
+          return;
         }
-      } catch {
-        toaster.create({
-          title: "Login error",
-          description: "Failed to authenticate with GitHub. Please try again.",
-          type: "error",
-        });
-      } finally {
-        setIsInitializing(false);
+        if (denied || !code) {
+          setLoginError("GitHub authorization was not completed. Please try again.");
+          return;
+        }
       }
-    };
-    getToken();
-  }, [apiBaseUrl]);
 
-  // load user data if token exists but no code (e.g., refresh)
-  useEffect(() => {
-    if (token && !isInitializing && !username) {
-      const loadUserData = async () => {
-        setIsInitializing(true);
-        try {
-          const userRes = await axios.get("https://api.github.com/user", {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          setUsername(userRes.data.login);
-          setAvatarUrl(userRes.data.avatar_url);
-          setEmail(userRes.data.email || userRes.data.company || "");
-        } catch (err) {
-          if (axios.isAxiosError(err) && err.response?.status === 401) {
-            console.warn("Token expired, logging out");
-            setToken(null);
-            localStorage.removeItem("token");
-          } else {
-            toaster.create({
-              title: "Error",
-              description: "Failed to load user data.",
-              type: "error",
-            });
-          }
-        } finally {
-          setIsInitializing(false);
-        }
-      };
-      loadUserData();
+      if (loginConfigError) {
+        if (callback) setLoginError(loginConfigError);
+        return;
+      }
+      if (code) {
+        await api.post("/auth", { code }, { timeout: 15000 });
+      } else if (sessionStorage.getItem("guest") === "true") {
+        return;
+      }
+
+      const { data, status } = await api.get<GitHubUser>("/auth/user", { timeout: 15000 });
+      if (status === 204) {
+        if (code) setLoginError("The login cookie was blocked. Check your browser and API settings.");
+        return;
+      }
+      setUser(data);
     }
-  }, [token, isInitializing, username]);
 
-  const logout = () => {
-    setToken(null);
+    // Discard tokens left behind by earlier versions. Never send them back.
     localStorage.removeItem("token");
-    setUsername("");
-    setAvatarUrl("");
-    setEmail("");
-    toaster.create({
-      title: "Logout successful",
-      description: "You successfully logged out.",
-      type: "success",
-    });
+    initialize().catch(() => {
+      setLoginError("Failed to authenticate with GitHub. Please try again.");
+    }).finally(() => setIsInitializing(false));
+  }, []);
+
+  const logout = async () => {
+    try {
+      await api.post("/logout", null, { timeout: 15000 });
+      setUser(null);
+      toaster.create({ title: "Logout successful", type: "success" });
+    } catch (error) {
+      if (axios.isAxiosError(error) && [502, 503].includes(error.response?.status ?? 0)) {
+        setUser(null);
+        toaster.create({
+          title: "Signed out locally",
+          description: "Could not confirm token revocation. You can revoke Bloomit in GitHub settings.",
+          type: "warning",
+        });
+      } else {
+        setLoginError("Could not sign out. Check your API connection and try again.");
+      }
+    }
   };
 
   return {
-    token,
-    username,
-    avatarUrl,
-    email,
+    username: user?.login ?? "",
+    avatarUrl: user?.avatar_url ?? "",
     isInitializing,
     login,
     logout,

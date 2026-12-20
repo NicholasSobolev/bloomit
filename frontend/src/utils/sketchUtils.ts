@@ -33,7 +33,10 @@ export function generateSkeleton(rng: () => number, currentLen: number, minLen =
 }
 
 // Both canvases use the same branch angles, proportions and leaf positions.
-export function treeGeometry(skeleton: BranchNode[], baseLength: number) {
+export function treeGeometry(skeleton: BranchNode[], baseLength: number, activeDays = 30) {
+  // Reveal progressively shorter branches of the same mature skeleton.
+  const progress = activeDays / 30;
+  const tipLength = baseLength * Math.pow(0.05, progress ** 0.8);
   const branches: BranchSegment[] = [];
   const leaves: LeafNode[] = [];
 
@@ -41,17 +44,21 @@ export function treeGeometry(skeleton: BranchNode[], baseLength: number) {
     const radians = angle * Math.PI / 180;
     const x2 = x + len * Math.sin(radians);
     const y2 = y - len * Math.cos(radians);
-    if (!nodes.length) {
+    branches.push({ x1: x, y1: y, x2, y2, len, depth });
+    if (!nodes.length || len < tipLength) {
       leaves.push({ x: x2, y: y2, angle, depth });
       return;
     }
-    branches.push({ x1: x, y1: y, x2, y2, len, depth });
     for (const node of nodes) {
       visit(node.children, len * node.lengthRatio, x2, y2, angle + node.angle, depth + 1);
     }
   }
 
-  visit(skeleton, baseLength, 0, 0, 0, 0);
+  if (activeDays === 0) {
+    branches.push({ x1: 0, y1: 0, x2: 0, y2: -24, len: 48, depth: 0 });
+  } else {
+    visit(skeleton, baseLength, 0, 0, 0, 0);
+  }
   return { branches, leaves };
 }
 

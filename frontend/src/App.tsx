@@ -1,62 +1,53 @@
 import "./App.css";
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { useGitHubAuth } from "./hooks/useGitHubAuth";
-import { useCommitData } from "./hooks/useCommitData";
 import Loading from "./components/Loading";
 import LoggedOutView from "./components/LoggedOutView";
 
 const LoggedInView = lazy(() => import("./components/LoggedInView"));
 
 function App() {
-  const { token, username, avatarUrl, isInitializing, login, logout } =
-    useGitHubAuth();
-  const [profileUsername, setProfileUsername] = useState("");
-  const activeUsername = profileUsername || username;
-  const { streak, maxStreak, totalCommits, growthVelocityPct, daysWithCommits, mergedPRs, commitDays, isLoading } =
-    useCommitData(token, activeUsername, false);
-  const [treeLoaded, setTreeLoaded] = useState(false);
-  const handleTreeLoad = useCallback(() => setTreeLoaded(true), []);
+  const { username, avatarUrl, isInitializing, login, logout } = useGitHubAuth();
+  const [profile, setProfile] = useState("");
+  const [guest, setGuest] = useState(() => sessionStorage.getItem("guest") === "true");
+  const localTree = guest && !username;
+  const ownTree = !profile && (localTree || !!username);
 
-  useEffect(() => {
-    setTreeLoaded(false);
-  }, [activeUsername]);
+  function viewProfile(name: string) {
+    setProfile(name.toLowerCase() === username.toLowerCase() ? "" : name);
+  }
 
-  const handleExit = () => {
-    if (token) {
-      logout();
-    }
-    setProfileUsername("");
-  };
+  function exit() {
+    if (username) void logout();
+    sessionStorage.removeItem("guest");
+    setGuest(false);
+    setProfile("");
+  }
 
   return (
     <Suspense fallback={<Loading />}>
-      {isInitializing || isLoading ? (
-          <Loading />
-      ) : !token && !profileUsername ? (
+      {isInitializing ? (
+        <Loading />
+      ) : !ownTree && !profile ? (
         <LoggedOutView
           onLogin={login}
-          onViewProfile={setProfileUsername}
+          onStart={() => {
+            sessionStorage.setItem("guest", "true");
+            setGuest(true);
+          }}
+          onViewProfile={viewProfile}
         />
       ) : (
         <LoggedInView
-          token={token}
-          username={activeUsername}
-          viewerUsername={username}
-          avatarUrl={profileUsername ? "" : avatarUrl}
-          streak={streak}
-          maxStreak={maxStreak}
-          daysWithCommits={daysWithCommits}
-          mergedPRs={mergedPRs}
-          totalCommits={totalCommits}
-          growthVelocityPct={growthVelocityPct}
-          commitDays={commitDays}
-          treeLoaded={treeLoaded}
-          onTreeLoad={handleTreeLoad}
-          onViewProfile={setProfileUsername}
-          onShowMyProfile={() => setProfileUsername("")}
-          onLogout={handleExit}
-          exitLabel={token ? "Logout" : "Back"}
+          key={profile ? `public:${profile}` : `personal:${username}`}
+          signedIn={!!username}
+          username={profile || username}
+          avatarUrl={profile ? "" : avatarUrl}
+          ownTree={ownTree}
+          onViewProfile={viewProfile}
+          onShowMyProfile={profile && (username || localTree) ? () => setProfile("") : undefined}
+          onLogout={exit}
         />
       )}
       <Toaster />

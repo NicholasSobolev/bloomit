@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { FiArrowRight, FiSearch } from "react-icons/fi";
-import axios from "axios";
+import { api } from "../api";
 import { Box, Button, Flex, Image, Input, Text } from "@chakra-ui/react";
 import { parseGitHubUsername } from "../utils/githubProfile";
 
@@ -11,15 +11,12 @@ interface ProfileResult {
 }
 
 interface ProfileSearchInputProps {
-  token?: string | null;
   onViewProfile: (username: string) => void;
 }
 
 export default function ProfileSearchInput({
-  token,
   onViewProfile,
 }: ProfileSearchInputProps) {
-  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ProfileResult[]>([]);
   const [isOpen, setIsOpen] = useState(false);
@@ -47,9 +44,8 @@ export default function ProfileSearchInput({
 
     const timer = setTimeout(async () => {
       try {
-        const response = await axios.get(`${apiBaseUrl}/search_profiles`, {
+        const response = await api.get("/search_profiles", {
           params: { query: trimmed, limit: 4 },
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
           signal: controller.signal,
         });
         const profiles = response.data?.profiles ?? [];
@@ -68,7 +64,7 @@ export default function ProfileSearchInput({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [apiBaseUrl, query, token, focused]);
+  }, [query, focused]);
 
   const submitSearch = (selectedUsername?: string) => {
     const parsed = selectedUsername || parseGitHubUsername(query);

@@ -1,21 +1,37 @@
+import logging
 import os
+from urllib.parse import urlsplit
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import requests
-from datetime import datetime, timedelta
-from datetime import timezone
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from dotenv import load_dotenv
 
 load_dotenv()
 app = Flask(__name__)
-CORS(app)
 GITHUB_API_URL = "https://api.github.com"
+GITHUB_REDIRECT_URI = os.getenv("GITHUB_REDIRECT_URI", "http://localhost:5173/")
+callback = urlsplit(GITHUB_REDIRECT_URI)
+FRONTEND_ORIGIN = f"{callback.scheme}://{callback.netloc}"
+CORS(app, origins=[FRONTEND_ORIGIN], supports_credentials=True, always_send=False)
+TOKEN_COOKIE = "bloomit_github"
+GITHUB_TIMEOUT = 10
+logger = logging.getLogger(__name__)
+
+
+@app.before_request
+def check_origin():
+    # CORS controls response access. Reject foreign writes before doing any work.
+    if request.method == "POST" and request.origin != FRONTEND_ORIGIN:
+        return jsonify({"error": "Invalid request origin"}), 403
+
 
 def github_headers():
     headers = {"Accept": "application/vnd.github+json"}
-    auth = request.authorization
-    if auth and auth.type == "bearer" and auth.token:
-        headers["Authorization"] = f"Bearer {auth.token}"
+    token = request.cookies.get(TOKEN_COOKIE)
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     return headers
 
 
@@ -39,13 +55,14 @@ def search_profiles():
     try:
         response = requests.get(
             f"{GITHUB_API_URL}/search/users",
+            timeout=GITHUB_TIMEOUT,
             headers=headers,
             params={"q": f"{query} in:login", "per_page": limit},
         )
         response.raise_for_status()
         items = response.json().get("items", [])
     except Exception as e:
-        print("Profile search error:", e)
+        logger.error("Profile search failed (%s)", type(e).__name__)
         return jsonify({"profiles": []})
 
     profiles = [
@@ -60,31 +77,109 @@ def search_profiles():
 
     return jsonify({"profiles": profiles})
 
+
+@app.get("/auth/config")
+def auth_config():
+    return jsonify({"redirect_uri": GITHUB_REDIRECT_URI})
+
+
 @app.post("/auth")
 def auth():
     body = request.get_json()
     code = body.get("code") if isinstance(body, dict) else None
+    headers = {"Cache-Control": "no-store"}
     if not isinstance(code, str) or not code:
-        return jsonify({"error": "Missing authorization code"}), 400
-    token_response = requests.post(
-        "https://github.com/login/oauth/access_token",
-        data={
-            "client_id": os.getenv("GITHUB_CLIENT_ID"),
-            "client_secret": os.getenv("GITHUB_CLIENT_SECRET"),
-            "code": code,
-            "redirect_uri": "http://localhost:5173/",
-        },
-        headers={"Accept": "application/json"},
+        return jsonify({"error": "Missing authorization code"}), 400, headers
+    try:
+        response = requests.post(
+            "https://github.com/login/oauth/access_token",
+            data={
+                "client_id": os.getenv("GITHUB_CLIENT_ID"),
+                "client_secret": os.getenv("GITHUB_CLIENT_SECRET"),
+                "code": code,
+                "redirect_uri": GITHUB_REDIRECT_URI,
+            },
+            headers={"Accept": "application/json"},
+            timeout=GITHUB_TIMEOUT,
+        )
+        payload = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.error("GitHub token exchange failed (%s)", type(exc).__name__)
+        return jsonify({"error": "GitHub token exchange failed"}), 502, headers
+
+    if not response.ok or not isinstance(payload, dict) or payload.get("error") or not payload.get("access_token"):
+        status = response.status_code if not response.ok else 400
+        return jsonify({"error": "GitHub authorization failed"}), status, headers
+
+    result = jsonify({"token_type": payload.get("token_type"), "scope": payload.get("scope")})
+    result.headers.update(headers)
+    result.set_cookie(
+        TOKEN_COOKIE, payload["access_token"], httponly=True, samesite="Lax",
+        secure=callback.scheme == "https" or request.is_secure,
     )
-    return jsonify(token_response.json()), token_response.status_code, {"Cache-Control": "no-store"}
+    return result
+
+
+@app.get("/auth/user")
+def current_user():
+    headers = {"Cache-Control": "no-store"}
+    if not request.cookies.get(TOKEN_COOKIE):
+        return "", 204, headers
+    try:
+        response = requests.get(
+            f"{GITHUB_API_URL}/user", headers=github_headers(), timeout=GITHUB_TIMEOUT
+        )
+        if response.status_code == 401:
+            result = jsonify({"error": "GitHub session expired"})
+            result.delete_cookie(TOKEN_COOKIE)
+            return result, 401, headers
+        response.raise_for_status()
+        profile = response.json()
+        return jsonify(login=profile["login"], avatar_url=profile["avatar_url"]), 200, headers
+    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        logger.error("GitHub profile fetch failed (%s)", type(exc).__name__)
+        return jsonify({"error": "GitHub profile fetch failed"}), 502, headers
+
+
+@app.post("/logout")
+def logout():
+    token = request.cookies.get(TOKEN_COOKIE)
+    result = app.response_class(status=204)
+    result.delete_cookie(TOKEN_COOKIE)
+    if not token:
+        return result
+    client_id = os.getenv("GITHUB_CLIENT_ID")
+    client_secret = os.getenv("GITHUB_CLIENT_SECRET")
+    if not client_id or not client_secret:
+        return result, 503
+
+    try:
+        response = requests.delete(
+            f"{GITHUB_API_URL}/applications/{client_id}/token",
+            auth=(client_id, client_secret),
+            json={"access_token": token},
+            timeout=GITHUB_TIMEOUT,
+        )
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        logger.error("GitHub token revocation failed (%s)", type(exc).__name__)
+        return result, 502
+    return result
+
 
 @app.route("/commit_activity", methods=["GET"])
 def get_commit_data():
     username = request.args.get("username")
+    try:
+        viewer_zone = ZoneInfo(request.args.get("timezone", "UTC"))
+    except (ZoneInfoNotFoundError, ValueError):
+        return jsonify({"error": "Invalid time zone"}), 400
+
     now_utc = datetime.now(timezone.utc)
-    current_window_start = now_utc - timedelta(days=30)
-    previous_window_start = now_utc - timedelta(days=60)
-    since = previous_window_start.isoformat()
+    today = now_utc.astimezone(viewer_zone).date()
+    current_window_start = today - timedelta(days=29)
+    previous_window_start = current_window_start - timedelta(days=30)
+    active_days = set()
 
     if not username:
         return jsonify({"error": "Missing username"}), 400
@@ -95,35 +190,42 @@ def get_commit_data():
     commit_day_map = {}
     total_commits = 0
     previous_period_commits = 0
-    search_query_commit = f"author:{username} author-date:>={since[:10]}"
+    # Include a boundary day before filtering by the viewer's calendar.
+    since = previous_window_start - timedelta(days=1)
+    search_query_commit = f"author:{username} author-date:>={since}"
 
     try:
         page = 1
         while True:
             search_resp = requests.get(
                 f"{GITHUB_API_URL}/search/commits",
+                timeout=GITHUB_TIMEOUT,
                 headers={**headers, "Accept": "application/vnd.github.cloak-preview"},
                 params={"q": search_query_commit, "per_page": 100, "page": page},
             )
             search_resp.raise_for_status()
             data = search_resp.json()
 
-            for item in data.get("items", []):
-                date = item["commit"]["author"]["date"][:10]
+            if data.get("incomplete_results"):
+                return jsonify({"error": "GitHub returned incomplete commit activity"}), 502
+
+            for item in data["items"]:
                 timestamp = item["commit"]["author"]["date"]
                 authored_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+                local_day = authored_at.astimezone(viewer_zone).date()
+                if not previous_window_start <= local_day <= today:
+                    continue
+                active_days.add(local_day)
+                if local_day < current_window_start:
+                    previous_period_commits += 1
+                    continue
+
+                total_commits += 1
+                date = local_day.isoformat()
                 message = item["commit"]["message"].split("\n")[0]
                 url = item["html_url"]
                 repository_info = item.get("repository", {})
                 repository = repository_info.get("full_name") or repository_info.get("name") or "Unknown repository"
-
-                if authored_at >= current_window_start:
-                    total_commits += 1
-                else:
-                    previous_period_commits += 1
-
-                if authored_at < current_window_start:
-                    continue
 
                 commit_entry = {
                     "message": message,
@@ -149,7 +251,8 @@ def get_commit_data():
             if page > 10:
                 break
     except Exception as e:
-        print("Commit fetch error:", e)
+        logger.error("Commit fetch failed (%s)", type(e).__name__)
+        return jsonify({"error": "Could not load GitHub commit activity"}), 502
 
     if previous_period_commits == 0:
         growth_velocity_pct = 100.0 if total_commits > 0 else 0.0 #treat as 100% growth
@@ -172,35 +275,43 @@ def get_commit_data():
     ]
 
     merged_prs = 0
-    search_query = f"type:pr author:{username} merged:>={since[:10]}"
+    local_start = datetime.combine(current_window_start, time.min, tzinfo=viewer_zone)
+    pr_since = local_start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    search_query = f"type:pr author:{username} merged:>={pr_since}"
     try:
         search_resp = requests.get(
             f"{GITHUB_API_URL}/search/issues",
+            timeout=GITHUB_TIMEOUT,
             headers=headers,
             params={"q": search_query},
         )
         search_resp.raise_for_status()
         merged_prs = search_resp.json().get("total_count", 0)
     except Exception as e:
-        print("PR fetch error:", e)
+        logger.error("PR fetch failed (%s)", type(e).__name__)
         merged_prs = None
 
-    today = datetime.now().date()
     streak = 0
     max_streak = 0
-    commit_days_set = set(commit_day_map.keys())
-    for day in range(30, -1, -1):
-        check_date = (today - timedelta(days=day)).isoformat()
-        if check_date in commit_days_set:
+    for day in range(29, -1, -1):
+        if today - timedelta(days=day) in active_days:
             streak += 1
             max_streak = max(max_streak, streak)
-        else:
+        elif day != 0:  # Today is still in progress.
             streak = 0
 
+    # A full run through yesterday starts one day before the stats window.
+    if streak == 29 and today not in active_days and today - timedelta(days=30) in active_days:
+        streak = 30
+        max_streak = 30
+
     return jsonify({
+        "today": today.isoformat(),
+        "active_days_this_month": sum(day >= today.replace(day=1) for day in active_days),
         "streak": streak,
         "max_streak": max_streak,
-        "days_with_commits": list(commit_days_set),
+        "active_before_window": today - timedelta(days=30) in active_days,
+        "days_with_commits": list(commit_day_map),
         "merged_prs": merged_prs,
         "total_commits": total_commits,
         "previous_period_commits": previous_period_commits,
@@ -209,4 +320,4 @@ def get_commit_data():
     })
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=os.getenv("FLASK_DEBUG", "0") == "1")
