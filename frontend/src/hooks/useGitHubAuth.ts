@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import axios from "axios";
-import { toaster } from "@/components/ui/toaster";
+import { toaster } from "@/components/ui/toast";
 import { api, clientId, loginConfigError } from "../api";
 
 const stateKey = "bloomit:oauth-state";

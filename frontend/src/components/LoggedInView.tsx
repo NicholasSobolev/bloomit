@@ -14,7 +14,7 @@ import ProfileSearchInput from "./ProfileSearchInput";
 import { type CommitDay, useCommitData } from "../hooks/useCommitData";
 import { dateBefore, readCheckIns, summarizeActivity, type CheckIns } from "../utils/activity";
 import CheckIn from "./CheckIn";
-import { toaster } from "./ui/toaster";
+import { toaster } from "./ui/toast";
 
 const noCommits: CommitDay[] = [];
 
