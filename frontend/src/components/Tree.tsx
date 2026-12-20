@@ -10,10 +10,8 @@ import type { Activity, Bounds, LeafHit } from "../types/Tree.types.ts";
 
 export default function Tree({
   userId,
-  totalCommits,
-  mergedPRs,
   streak,
-  daysWithCommits,
+  activeDays,
   commitDays,
   onLoad,
 }: Activity) {
@@ -28,8 +26,6 @@ export default function Tree({
     return generateSkeleton(rng, 200, 10);
   }, [userId]);
 
-  const activityScore = totalCommits + mergedPRs;
-
   const displayCommitGroups = useMemo<CommitDay[]>(
     () => buildDisplayCommitGroups(commitDays, commitSortMode),
     [commitDays, commitSortMode],
@@ -41,12 +37,12 @@ export default function Tree({
 
     let observer: ResizeObserver | undefined;
     const sketch = (p: p5) => {
-      const baseLen = p.map(activityScore, 0, 200, 80, 220, true);
+      const baseLen = p.map(activeDays, 0, 30, 42, 220, true);
       const bR = p.map(streak, 0, 30, 90, 180, true);
       const bG = p.map(streak, 0, 30, 55, 110, true);
       const bB = 30;
-      const leafG = p.map(daysWithCommits, 0, 30, 126, 178, true);
-      const leafR = p.map(daysWithCommits, 0, 30, 78, 64, true);
+      const leafG = p.map(activeDays, 0, 30, 126, 178, true);
+      const leafR = p.map(activeDays, 0, 30, 78, 64, true);
 
       const sortedDays = sortCommitGroupsForSketch(displayCommitGroups, commitSortMode);
 
@@ -82,7 +78,7 @@ export default function Tree({
 
       let manualHover: LeafHit | null = null;
 
-      const { branches, leaves } = treeGeometry(skeleton, baseLen);
+      const { branches, leaves } = treeGeometry(skeleton, baseLen, activeDays);
       let commitLeafIndices: number[] = [];
       let commitLeafHits: LeafHit[] = [];
       let tooltipCtaHitbox: { x: number; y: number; w: number; h: number; commit: CommitDay } | null = null;
@@ -114,7 +110,8 @@ export default function Tree({
 
       const resetView = () => {
         const { minX, minY, maxX, maxY } = treeBounds;
-        minZoom = Math.min(1, p.width / (maxX - minX), p.height / (maxY - minY));
+        const fraction = 0.3 + 0.7 * activeDays / 30;
+        minZoom = Math.min(1, fraction * p.width / (maxX - minX), fraction * p.height / (maxY - minY));
         camera.zoom = minZoom;
         camera.x = -(minX + maxX) * minZoom / 2;
         camera.y = -(minY + maxY + p.height) * minZoom / 2;
@@ -137,6 +134,11 @@ export default function Tree({
         const x = p.width - MINI_W - MINI_PAD;
         const y = p.width < 600 ? p.height : p.height - MINI_H - MINI_PAD;
         return { x, y, w: MINI_W, h: MINI_H };
+      };
+
+      const overMinimap = () => {
+        const { x, y, w, h } = minimapRect();
+        return p.width >= 600 && p.mouseX >= x && p.mouseX < x + w && p.mouseY >= y && p.mouseY < y + h;
       };
 
       const zoomButtonsRect = () => {
@@ -252,6 +254,12 @@ export default function Tree({
           treeBuffer.strokeWeight(p.map(branch.len, 10, 220, 1.2, 13, true));
           treeBuffer.stroke(bR, bG, bB);
           treeBuffer.line(branch.x1, branch.y1, branch.x2, branch.y2);
+        }
+
+        if (activeDays === 0) {
+          treeBuffer.noStroke();
+          treeBuffer.fill(leafR, leafG, 43);
+          treeBuffer.ellipse(0, -26, 10, 16);
         }
 
         const drawLeafAtIndex = (i: number, treeBuffer: p5.Graphics) => {
@@ -652,6 +660,16 @@ export default function Tree({
 
       p.mousePressed = () => {
         if (p.mouseX < 0 || p.mouseX > p.width || p.mouseY < 0 || p.mouseY >= p.height) return;
+        if (overMinimap()) {
+          const mini = minimapRect();
+          const wx = (p.mouseX - mini.x - miniOffsetX) / miniScale;
+          const wy = (p.mouseY - mini.y - miniOffsetY) / miniScale;
+          camera.x = -wx * camera.zoom;
+          camera.y = -(wy + p.height / 2) * camera.zoom;
+          manualHover = null;
+          requestRedraw();
+          return;
+        }
         if (
           tooltipCtaHitbox &&
           p.mouseX >= tooltipCtaHitbox.x &&
@@ -704,16 +722,6 @@ export default function Tree({
           return;
         }
 
-        const mini = minimapRect();
-        if (
-          p.mouseX > mini.x &&
-          p.mouseX < mini.x + mini.w &&
-          p.mouseY > mini.y &&
-          p.mouseY < mini.y + mini.h
-        ) {
-          return;
-        }
-
         isDragging = true;
         dragStart = { x: p.mouseX, y: p.mouseY };
         cameraAtDrag = { x: camera.x, y: camera.y };
@@ -737,15 +745,34 @@ export default function Tree({
         requestRedraw();
       };
 
-      p.mouseMoved = () => {
-        let found: LeafHit | null = null;
+      // Measure distance to the leaf's midrib, including the tip when zoomed in.
+      const leafAtPointer = (radius: number) => {
+        let closest: LeafHit | null = null;
         for (const hit of commitLeafHits) {
-          const s = worldToScreen(hit.x, hit.y);
-          if (p.dist(p.mouseX, p.mouseY, s.x, s.y) < LEAF_HOVER_RADIUS) {
-            found = hit;
-            break;
+          const base = worldToScreen(hit.x, hit.y);
+          const dx = p.sin(hit.angle);
+          const dy = -p.cos(hit.angle);
+          const along = (p.mouseX - base.x) * dx + (p.mouseY - base.y) * dy;
+          const offset = p.constrain(along, 0, 36 * camera.zoom);
+          const distance = p.dist(p.mouseX, p.mouseY, base.x + dx * offset, base.y + dy * offset);
+          if (distance < radius) {
+            radius = distance;
+            closest = hit;
           }
         }
+        return closest;
+      };
+
+      p.mouseMoved = () => {
+        if (overMinimap()) {
+          p.cursor(p.HAND);
+          if (manualHover) {
+            manualHover = null;
+            requestRedraw();
+          }
+          return;
+        }
+        const found = leafAtPointer(LEAF_HOVER_RADIUS);
 
         const changed =
           (manualHover === null && found !== null) ||
@@ -785,13 +812,9 @@ export default function Tree({
       };
 
       p.mouseClicked = () => {
-        for (const hit of commitLeafHits) {
-          const s = worldToScreen(hit.x, hit.y);
-          if (p.dist(p.mouseX, p.mouseY, s.x, s.y) < LEAF_CLICK_RADIUS) {
-            openCommitDetailsWindow(hit.commit);
-            break;
-          }
-        }
+        if (overMinimap()) return;
+        const hit = leafAtPointer(LEAF_CLICK_RADIUS);
+        if (hit) openCommitDetailsWindow(hit.commit);
       };
     };
 
@@ -808,12 +831,10 @@ export default function Tree({
     };
   }, [
     skeleton,
-    activityScore,
     streak,
-    daysWithCommits,
+    activeDays,
     displayCommitGroups,
     commitSortMode,
-    totalCommits,
     onLoad,
   ]);
 
@@ -832,13 +853,13 @@ export default function Tree({
         overflow="hidden"
       />
 
-      <SortModeToggle
+      {commitDays.length > 0 && <SortModeToggle
         commitSortMode={commitSortMode}
         onChange={(mode) => {
           setSelectedCommitDay(null);
           setCommitSortMode(mode);
         }}
-      />
+      />}
 
       <CommitDetailsModal
         selectedCommitDay={selectedCommitDay}

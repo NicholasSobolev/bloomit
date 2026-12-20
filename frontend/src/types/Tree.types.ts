@@ -4,10 +4,8 @@ export type CommitSortMode = "date" | "repository";
 
 export interface Activity {
   userId: string;
-  totalCommits: number;
-  mergedPRs: number;
   streak: number;
-  daysWithCommits: number;
+  activeDays: number;
   commitDays: CommitDay[];
   onLoad?: () => void;
 }

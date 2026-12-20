@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import axios from "axios";
+import { api } from "../api";
 import { toaster } from "@/components/ui/toaster";
 
 export interface CommitDay {
@@ -15,69 +15,49 @@ export interface CommitDay {
   }[];
 }
 
-export const useCommitData = (
-  token: string | null,
-  username: string,
-  isNewLogin: boolean,
-) => {
-  const apiBaseUrl = import.meta.env.VITE_API_BASE_URL;
-  const [streak, setStreak] = useState(0);
-  const [maxStreak, setMaxStreak] = useState(0);
-  const [daysWithCommits, setDaysWithCommits] = useState(0);
-  const [mergedPRs, setMergedPRs] = useState(0);
-  const [totalCommits, setTotalCommits] = useState(0);
-  const [previousPeriodCommits, setPreviousPeriodCommits] = useState(0);
-  const [growthVelocityPct, setGrowthVelocityPct] = useState(0);
-  const [commitDays, setCommitDays] = useState<CommitDay[]>([]);
+interface CommitData {
+  today: string;
+  commit_days: CommitDay[];
+  active_before_window: boolean;
+  merged_prs: number | null;
+  total_commits: number;
+  growth_velocity_pct: number;
+}
 
-	const [isLoading, setIsLoading] = useState(false);
+function localDate() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+}
+
+export function useCommitData(username: string) {
+  const [today, setToday] = useState(localDate);
+  const [data, setData] = useState<CommitData>();
+  const [isLoading, setLoading] = useState(!!username);
+
+  useEffect(() => {
+    const midnight = new Date();
+    midnight.setHours(24, 0, 0, 0);
+    const timer = setTimeout(() => setToday(localDate()), midnight.getTime() - Date.now());
+    return () => clearTimeout(timer);
+  }, [today]);
 
   useEffect(() => {
     if (!username) return;
-    const fetchData = async () => {
-      setIsLoading(true);
-      try {
-        const res = await axios.get(`${apiBaseUrl}/commit_activity`, {
-          params: { username },
-          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        });
-        setStreak(res.data.streak);
-        setMaxStreak(res.data.max_streak);
-        setDaysWithCommits(res.data.days_with_commits.length);
-        setMergedPRs(res.data.merged_prs);
-        setTotalCommits(res.data.total_commits);
-        setPreviousPeriodCommits(res.data.previous_period_commits ?? 0);
-        setGrowthVelocityPct(res.data.growth_velocity_pct ?? 0);
-        setCommitDays(res.data.commit_days ?? []);
-      } catch {
-        toaster.create({
-          title: "Error",
-          description: "Failed to fetch commit data.",
-          type: "error",
-        });
-      } finally {
-				setIsLoading(false);
-        if (isNewLogin) {
-          toaster.create({
-            title: "Login successful",
-            description: "You successfully logged in with your GitHub Account.",
-            type: "success",
-          });
-        }
+    const controller = new AbortController();
+    const { signal } = controller;
+    api.get<CommitData>("/commit_activity", {
+      params: { username, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+      signal,
+    }).then(response => setData(response.data)).catch(() => {
+      if (!signal.aborted) {
+        setData(undefined);
+        toaster.create({ title: "Error", description: "Failed to fetch commit data.", type: "error" });
       }
-    };
-    fetchData();
-  }, [apiBaseUrl, token, username, isNewLogin]);
+    }).finally(() => {
+      if (!signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [username, today]);
 
-  return {
-    streak,
-    maxStreak,
-    daysWithCommits,
-    mergedPRs,
-    totalCommits,
-    previousPeriodCommits,
-    growthVelocityPct,
-    commitDays,
-    isLoading,
-  };
-};
+  return { today: data?.today ?? today, data, isLoading };
+}

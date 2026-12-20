@@ -4,7 +4,7 @@
 
 A motivational coding habit visualizer that tracks your GitHub commit activity and renders it as a growing fractal tree. Inspired by [Forest](https://www.forestapp.cc/).
 
-Bloomit connects to your GitHub account via OAuth and transforms your commit history into a real-time visual growing tree — the more consistently you code, the more your tree grows. Built with a React + p5.js frontend and a Flask backend that aggregates GitHub API data with caching for scalable performance.
+Bloomit connects to your GitHub account via OAuth and transforms your commit history into a real-time visual growing tree — the more consistently you code, the more your tree grows. Built with a React + p5.js frontend and a Flask backend that aggregates GitHub API data.
 
 ## Getting Started
 
@@ -32,9 +32,16 @@ cd backend
 pip install -r requirements.txt
 ```
 
-Create a `.env` file in `/backend`:
+Create `backend/.env` with these settings.
+
+```dotenv
 GITHUB_CLIENT_ID=your_client_id
 GITHUB_CLIENT_SECRET=your_client_secret
+GITHUB_REDIRECT_URI=http://localhost:5173/
+FLASK_DEBUG=0
+```
+
+Set the GitHub OAuth app callback URL to match `GITHUB_REDIRECT_URI`. The default is `http://localhost:5173/`. Open Bloomit on that same origin so the browser can verify the login state. The frontend reads the redirect URI from GET `/auth/config`. Keep the client secret on the backend. Debug mode is off by default.
 
 Run the Flask server:
 ```bash
@@ -42,19 +49,20 @@ flask run
 ```
 
 **3. Set up the frontend**
-```bash
-cd frontend
-npm install
-npm run dev
+
+Create `frontend/.env` with these settings.
+
+```dotenv
+VITE_GITHUB_CLIENT_ID=your_client_id
+VITE_API_BASE_URL=http://localhost:5000
 ```
 
-Create a `.env` file in `/frontend`:
-VITE_GITHUB_CLIENT_ID=your_client_id
-VITE_API_BASE_URL=http://127.0.0.1:5000
+Use the same site for the frontend and API so the browser can send the HttpOnly session cookie. For local development, the frontend maps a 127.0.0.1 API URL to localhost when opened on localhost. Use HTTPS for both services outside local development. Flask allows credentialed browser requests from the callback origin only.
 
-The app will be available at `http://localhost:5173`.
+Restart Flask after backend changes and restart Vite or rebuild after changing frontend settings.
 
-**3. Set up the frontend**
+From the project root, run the frontend.
+
 ```bash
 cd frontend
 npm install
