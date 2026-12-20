@@ -37,14 +37,14 @@ export default function LoggedInView({
   onShowMyProfile,
   onLogout,
 }: LoggedInViewProps) {
-  const { today, data, isLoading } = useCommitData(username);
+  const { today, data, isLoading, failed, retry } = useCommitData(username);
   const commitDays = data?.commit_days ?? noCommits;
   const [treeLoaded, setTreeLoaded] = useState(false);
   const onTreeLoad = useCallback(() => setTreeLoaded(true), []);
   const storageKey = username ? `bloomit:check-ins:github:${username.toLowerCase()}` : "bloomit:check-ins:guest";
   const [checkIns, setCheckIns] = useState<CheckIns>(() => ownTree ? readCheckIns(storageKey) : {});
   const { activeDays, activeDaysThisMonth, streak, maxStreak, dates } =
-    summarizeActivity(today, commitDays.map(day => day.date), checkIns, data?.active_before_window);
+    summarizeActivity(today, commitDays.map(day => day.date), checkIns, data?.today === today && data.active_before_window);
 
   function saveCheckIns(next: CheckIns) {
     try {
@@ -99,7 +99,7 @@ export default function LoggedInView({
     return () => window.removeEventListener("keydown", search);
   }, [username]);
 
-  if (isLoading) return <Loading />;
+  if (isLoading && !data) return <Loading />;
 
   return (
     <div className="dashboard">
@@ -117,7 +117,14 @@ export default function LoggedInView({
           )}
         </nav>
       </header>
-      <main>
+      {failed && (
+        <div className="activity-error" role="alert">
+          <p>Couldn’t load GitHub activity for {username}.{data && ` Showing results from ${data.today}.`}</p>
+          <button onClick={retry} disabled={isLoading}>{isLoading ? "Retrying…" : "Retry"}</button>
+          {!data && ownTree && <CheckIn today={today} entries={checkIns} onChange={saveCheckIns} />}
+        </div>
+      )}
+      {(!username || data) && <main>
         <aside className={collapsed ? "collapsed" : ""} style={{ width: collapsed ? 52 : sidebarWidth }}>
           <button className="sidebar-toggle" aria-controls="sidebar" aria-expanded={!collapsed}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -197,7 +204,7 @@ export default function LoggedInView({
           />
           {!treeLoaded && <Loading />}
         </section>
-      </main>
+      </main>}
     </div>
   );
 }

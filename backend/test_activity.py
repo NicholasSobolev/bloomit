@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+import requests
 
 from app import app
 
@@ -57,3 +59,15 @@ class ActivityTests(TestCase):
         self.assertEqual(data["active_days_this_month"], 2)
         self.assertEqual(data["previous_period_commits"], 1)
         self.assertTrue(data["active_before_window"])
+
+    def test_failed_search_never_returns_empty_or_partial_activity(self):
+        item = {"commit": {"author": {"date": self.now.isoformat()}, "message": "Practice"},
+                "html_url": "https://example.com/commit"}
+        page = Mock()
+        page.json.return_value = {"items": [item] * 100}
+        for responses in ([requests.Timeout()], [page, requests.Timeout()]):
+            with self.subTest(page=len(responses)), patch("app.requests.get", side_effect=responses), self.assertLogs("app"):
+                response = app.test_client().get("/commit_activity?username=learner")
+                self.assertEqual(response.status_code, 502)
+                self.assertIn("error", response.get_json())
+                self.assertNotIn("streak", response.get_json())

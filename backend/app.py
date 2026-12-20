@@ -207,7 +207,10 @@ def get_commit_data():
             search_resp.raise_for_status()
             data = search_resp.json()
 
-            for item in data.get("items", []):
+            if data.get("incomplete_results"):
+                return jsonify({"error": "GitHub returned incomplete commit activity"}), 502
+
+            for item in data["items"]:
                 timestamp = item["commit"]["author"]["date"]
                 authored_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
                 local_day = authored_at.astimezone(viewer_zone).date()
@@ -250,6 +253,7 @@ def get_commit_data():
                 break
     except Exception as e:
         logger.error("Commit fetch failed (%s)", type(e).__name__)
+        return jsonify({"error": "Could not load GitHub commit activity"}), 502
 
     if previous_period_commits == 0:
         growth_velocity_pct = 100.0 if total_commits > 0 else 0.0 #treat as 100% growth

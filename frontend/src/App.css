@@ -177,6 +177,9 @@ dialog p { margin-top: 16px; color: var(--muted); }
 .dashboard .profile-field { width: min(44vw, 410px); }
 .dashboard .profile-search { height: 44px; }
 .dashboard .profile-search button { height: 32px; }
+.activity-error { padding: 16px; text-align: center; }
+.activity-error > button { text-decoration: underline; }
+.activity-error .check-in { max-width: 380px; margin: 16px auto; }
 .dashboard main { display: flex; flex: 1; min-height: 0; }
 .dashboard aside {
   background: var(--paper);

@@ -1,6 +1,5 @@
 import { useState, useEffect } from "react";
 import { api } from "../api";
-import { toaster } from "@/components/ui/toaster";
 
 export interface CommitDay {
   date: string;
@@ -32,6 +31,8 @@ function localDate() {
 export function useCommitData(username: string) {
   const [today, setToday] = useState(localDate);
   const [data, setData] = useState<CommitData>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [isLoading, setLoading] = useState(!!username);
 
   useEffect(() => {
@@ -48,16 +49,22 @@ export function useCommitData(username: string) {
     api.get<CommitData>("/commit_activity", {
       params: { username, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       signal,
-    }).then(response => setData(response.data)).catch(() => {
-      if (!signal.aborted) {
-        setData(undefined);
-        toaster.create({ title: "Error", description: "Failed to fetch commit data.", type: "error" });
-      }
+    }).then(response => {
+      if (signal.aborted) return;
+      setData(response.data);
+      setFailed(false);
+    }).catch(() => {
+      if (!signal.aborted) setFailed(true);
     }).finally(() => {
       if (!signal.aborted) setLoading(false);
     });
     return () => controller.abort();
-  }, [username, today]);
+  }, [username, today, attempt]);
 
-  return { today: data?.today ?? today, data, isLoading };
+  function retry() {
+    setLoading(true);
+    setAttempt(value => value + 1);
+  }
+
+  return { today, data, isLoading, failed, retry };
 }
