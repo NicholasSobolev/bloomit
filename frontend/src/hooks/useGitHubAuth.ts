@@ -31,50 +31,40 @@ export const useGitHubAuth = () => {
     const currentUrl = new URL(window.location.href);
     const urlParams = currentUrl.searchParams;
     const code = urlParams.get("code");
-    const clearOAuthParams = () => {
-      if (!urlParams.has("code") && !urlParams.has("state")) return;
+    if (urlParams.has("code") || urlParams.get("iss") === "https://github.com/login/oauth") {
       urlParams.delete("code");
       urlParams.delete("state");
-      const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
-      window.history.replaceState({}, "", nextUrl);
-    };
-
-    const stored = localStorage.getItem("token");
-    if (code && stored && stored.startsWith("gho_")) {
-      clearOAuthParams();
-      return;
+      urlParams.delete("iss");
+      window.history.replaceState(window.history.state, "", currentUrl);
     }
 
-    if (!code || processedCodeRef.current) return;
+    const stored = localStorage.getItem("token");
+    if (!code || stored?.startsWith("gho_") || processedCodeRef.current) return;
     processedCodeRef.current = true;
 
     const getToken = async () => {
       setIsInitializing(true);
       try {
-        const res = await axios.get(`${apiBaseUrl}/auth?code=${code}`);
-        console.log("Auth response:", res.data);
+        const res = await axios.post(`${apiBaseUrl}/auth`, { code });
         const newToken = res.data.access_token;
         if (!newToken) {
           throw new Error("No access token received!");
         }
         setToken(newToken);
         localStorage.setItem("token", newToken);
-        clearOAuthParams();
         try {
           const userRes = await axios.get("https://api.github.com/user", {
-            headers: { Authorization: `token ${newToken}` },
+            headers: { Authorization: `Bearer ${newToken}` },
           });
-          console.log("GitHub user:", userRes.data);
           setUsername(userRes.data.login);
           setAvatarUrl(userRes.data.avatar_url);
           setEmail(userRes.data.email || userRes.data.company || "");
-        } catch (err: any) {
-          if (err.response?.status === 401) {
+        } catch (err) {
+          if (axios.isAxiosError(err) && err.response?.status === 401) {
             console.warn("Token expired, logging out");
             setToken(null);
             localStorage.removeItem("token");
           } else {
-            console.error("Error fetching user:", err);
             toaster.create({
               title: "Error",
               description: "Failed to fetch user data.",
@@ -82,8 +72,7 @@ export const useGitHubAuth = () => {
             });
           }
         }
-      } catch (error) {
-        console.error("Error fetching token:", error);
+      } catch {
         toaster.create({
           title: "Login error",
           description: "Failed to authenticate with GitHub. Please try again.",
@@ -103,18 +92,17 @@ export const useGitHubAuth = () => {
         setIsInitializing(true);
         try {
           const userRes = await axios.get("https://api.github.com/user", {
-            headers: { Authorization: `token ${token}` },
+            headers: { Authorization: `Bearer ${token}` },
           });
           setUsername(userRes.data.login);
           setAvatarUrl(userRes.data.avatar_url);
           setEmail(userRes.data.email || userRes.data.company || "");
-        } catch (err: any) {
-          if (err.response?.status === 401) {
+        } catch (err) {
+          if (axios.isAxiosError(err) && err.response?.status === 401) {
             console.warn("Token expired, logging out");
             setToken(null);
             localStorage.removeItem("token");
           } else {
-            console.error("Error fetching user:", err);
             toaster.create({
               title: "Error",
               description: "Failed to load user data.",

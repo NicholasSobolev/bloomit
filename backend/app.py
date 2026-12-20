@@ -11,10 +11,17 @@ app = Flask(__name__)
 CORS(app)
 GITHUB_API_URL = "https://api.github.com"
 
+def github_headers():
+    headers = {"Accept": "application/vnd.github+json"}
+    auth = request.authorization
+    if auth and auth.type == "bearer" and auth.token:
+        headers["Authorization"] = f"Bearer {auth.token}"
+    return headers
+
+
 @app.route("/search_profiles", methods=["GET"])
 def search_profiles():
     query = (request.args.get("query") or "").strip()
-    token = request.args.get("token")
     limit_raw = request.args.get("limit", "4")
 
     if not query:
@@ -27,9 +34,7 @@ def search_profiles():
 
     limit = max(1, min(limit, 4))
 
-    headers = {"Accept": "application/vnd.github+json"}
-    if token:
-        headers["Authorization"] = f"token {token}"
+    headers = github_headers()
 
     try:
         response = requests.get(
@@ -55,9 +60,12 @@ def search_profiles():
 
     return jsonify({"profiles": profiles})
 
-@app.route("/auth", methods=["GET"])
+@app.post("/auth")
 def auth():
-    code = request.args.get("code")
+    body = request.get_json()
+    code = body.get("code") if isinstance(body, dict) else None
+    if not isinstance(code, str) or not code:
+        return jsonify({"error": "Missing authorization code"}), 400
     token_response = requests.post(
         "https://github.com/login/oauth/access_token",
         data={
@@ -68,11 +76,10 @@ def auth():
         },
         headers={"Accept": "application/json"},
     )
-    return jsonify(token_response.json())
+    return jsonify(token_response.json()), token_response.status_code, {"Cache-Control": "no-store"}
 
 @app.route("/commit_activity", methods=["GET"])
 def get_commit_data():
-    token = request.args.get("token")
     username = request.args.get("username")
     now_utc = datetime.now(timezone.utc)
     current_window_start = now_utc - timedelta(days=30)
@@ -82,9 +89,7 @@ def get_commit_data():
     if not username:
         return jsonify({"error": "Missing username"}), 400
 
-    headers = {}
-    if token:
-        headers["Authorization"] = f"token {token}"
+    headers = github_headers()
 
     # date -> { count, message, url, commits }
     commit_day_map = {}

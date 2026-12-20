@@ -51,15 +51,10 @@ export default function ProfileSearchInput({
 
     const timer = setTimeout(async () => {
       try {
-        const params: Record<string, string | number> = {
-          query: trimmed,
-          limit: 4,
-        };
-        if (token) {
-          params.token = token;
-        }
-
-        const response = await axios.get(`${apiBaseUrl}/search_profiles`, { params });
+        const response = await axios.get(`${apiBaseUrl}/search_profiles`, {
+          params: { query: trimmed, limit: 4 },
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
         const profiles = response.data?.profiles ?? [];
         setResults(profiles);
         setIsOpen(profiles.length > 0);
