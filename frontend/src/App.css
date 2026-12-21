@@ -264,6 +264,8 @@ dialog p { margin-top: 16px; color: var(--muted); }
 .week span { display: grid; place-items: center; min-height: 34px; margin-top: 6px; border-radius: 8px; background: var(--surface); overflow-wrap: anywhere; }
 .week .coded { color: #cdf7d8; background: #195445; }
 .summary { padding-block: 14px; border-block: 1px solid var(--line); }
+.summary p, .summary > button { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.summary > button, .results p .retry { display: inline; width: auto; border: 0; padding: 0; color: var(--green); text-decoration: underline; }
 .summary summary { cursor: pointer; color: var(--muted); }
 .summary dl { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px 6px; margin-top: 14px; }
 .summary dl div { display: flex; flex-direction: column-reverse; justify-content: end; }

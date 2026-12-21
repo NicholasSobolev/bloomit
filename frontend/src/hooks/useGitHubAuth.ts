@@ -8,6 +8,7 @@ const stateKey = "bloomit:oauth-state";
 interface GitHubUser {
   login: string;
   avatar_url: string;
+  can_read_contributions: boolean;
 }
 
 export const useGitHubAuth = () => {
@@ -39,6 +40,7 @@ export const useGitHubAuth = () => {
       sessionStorage.setItem(stateKey, state);
       const params = new URLSearchParams({
         client_id: clientId,
+        scope: "read:user",
         redirect_uri: data.redirect_uri,
         state,
       });
@@ -126,6 +128,7 @@ export const useGitHubAuth = () => {
   };
 
   return {
+    needsReconnect: !!user && !user.can_read_contributions,
     username: user?.login ?? "",
     avatarUrl: user?.avatar_url ?? "",
     isInitializing,

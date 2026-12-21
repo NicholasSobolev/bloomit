@@ -7,31 +7,28 @@ export function dateBefore(today: string, days: number) {
 }
 
 export function nextStreakMilestone(streak: number) {
-  return [1, 3, 7, 14, 21, 30].find(days => days > streak);
+  return [1, 3, 7, 14, 21, 30, 60, 90, 100, 180, 270, 365].find(days => days > streak)
+    ?? (Math.floor(streak / 365) + 1) * 365;
 }
 
-export function summarizeActivity(today: string, commitDates: string[], checkIns: CheckIns, activeBeforeWindow = false) {
-  const dates = new Set([...commitDates, ...Object.keys(checkIns)]);
-  if (activeBeforeWindow) dates.add(dateBefore(today, 30));
+export function summarizeActivity(today: string, contributionDates: string[], checkIns: CheckIns) {
+  const dates = new Set([...contributionDates, ...Object.keys(checkIns)]);
 
   const month = today.slice(0, 7);
   const activeDaysThisMonth = [...dates].filter(date => date.startsWith(month) && date <= today).length;
+  const windowStart = dateBefore(today, 29);
   let activeDays = 0;
   let streak = 0;
   let maxStreak = 0;
-  for (let offset = 29; offset >= 0; offset--) {
-    if (dates.has(dateBefore(today, offset))) {
-      activeDays++;
-      streak++;
-      maxStreak = Math.max(streak, maxStreak);
-    } else if (offset > 0) {
-      streak = 0;
-    }
+  let previous: string | undefined;
+  for (const date of [...dates].sort()) {
+    if (date > today) break;
+    if (date >= windowStart) activeDays++;
+    streak = previous && previous === dateBefore(date, 1) ? streak + 1 : 1;
+    maxStreak = Math.max(streak, streak);
+    previous = date;
   }
-  // Yesterday can end a full 30-day streak while today is still open.
-  if (streak === 29 && !dates.has(today) && dates.has(dateBefore(today, 30))) {
-    streak = maxStreak = 30;
-  }
+  if (previous && previous < dateBefore(today, 1)) streak = 0;
   return { activeDays, activeDaysThisMonth, streak, maxStreak, dates };
 }
 

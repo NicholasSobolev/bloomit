@@ -14,13 +14,28 @@ export interface CommitDay {
   }[];
 }
 
-interface CommitData {
+interface CommitStats {
+  total_commits: number | null;
+  growth_velocity_pct: number | null;
+}
+
+interface Summary extends Partial<CommitStats> {
   today: string;
+  contribution_days: string[];
+  has_history?: boolean;
+  earlier?: string[];
+  total_contributions?: number;
+  restricted_contributions?: number;
+  daily_contributions?: Record<string, number>;
+}
+
+interface Details extends CommitStats {
+  today: string;
+  partial: boolean;
+  search_failed: boolean;
+  stale?: boolean;
   commit_days: CommitDay[];
-  active_before_window: boolean;
   merged_prs: number | null;
-  total_commits: number;
-  growth_velocity_pct: number;
 }
 
 function localDate() {
@@ -30,8 +45,12 @@ function localDate() {
 
 export function useCommitData(username: string) {
   const [today, setToday] = useState(localDate);
-  const [data, setData] = useState<CommitData>();
+  const [summary, setSummary] = useState<Summary>();
+  const [details, setDetails] = useState<Details>();
+  const [detailsFailed, setDetailsFailed] = useState(false);
+  const [detailsLoading, setDetailsLoading] = useState(!!username);
   const [failed, setFailed] = useState(false);
+  const [detailsAttempt, setDetailsAttempt] = useState(0);
   const [attempt, setAttempt] = useState(0);
   const [isLoading, setLoading] = useState(!!username);
 
@@ -46,25 +65,81 @@ export function useCommitData(username: string) {
     if (!username) return;
     const controller = new AbortController();
     const { signal } = controller;
-    api.get<CommitData>("/commit_activity", {
-      params: { username, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
-      signal,
-    }).then(response => {
+    const params = { username, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    async function loadSummary() {
+      try {
+        const { data } = await api.get<Summary>("/commit_activity", {
+          params: { ...params, part: "summary" }, signal,
+        });
+        if (signal.aborted) return;
+        setSummary(data);
+        setFailed(false);
+        setLoading(false);
+        if (!data.has_history) return;
+        try {
+          const { data: earlier } = await api.get<string[]>("/commit_activity", {
+            params: { ...params, part: "history" }, signal,
+          });
+          if (!signal.aborted) setSummary({ ...data, earlier, has_history: false });
+        } catch {
+          // Keep the recent calendar usable if older years are unavailable.
+        }
+      } catch {
+        if (!signal.aborted) {
+          setFailed(true);
+          setLoading(false);
+        }
+      }
+    }
+
+    // Skip the discarded Strict Mode mount before starting GitHub requests.
+    queueMicrotask(() => {
       if (signal.aborted) return;
-      setData(response.data);
-      setFailed(false);
-    }).catch(() => {
-      if (!signal.aborted) setFailed(true);
-    }).finally(() => {
-      if (!signal.aborted) setLoading(false);
+      void loadSummary();
     });
     return () => controller.abort();
   }, [username, today, attempt]);
+
+  useEffect(() => {
+    if (!username) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const params = { username, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+    queueMicrotask(() => {
+      if (signal.aborted) return;
+      api.get<Details>("/commit_activity", {
+        params: { ...params, part: "details", refresh: detailsAttempt ? 1 : undefined }, signal,
+      }).then(response => {
+        if (signal.aborted) return;
+        const result = response.data;
+        setDetailsFailed(result.search_failed);
+        setDetails(previous => result.search_failed && previous?.today === today && previous.commit_days.length
+          ? { ...previous, stale: true } : result);
+      }).catch(() => {
+        if (!signal.aborted) setDetailsFailed(true);
+      }).finally(() => {
+        if (!signal.aborted) setDetailsLoading(false);
+      });
+    });
+    return () => controller.abort();
+  }, [username, today, detailsAttempt]);
+
+  function retryDetails() {
+    setDetailsLoading(true);
+    setDetailsAttempt(value => value + 1);
+  }
 
   function retry() {
     setLoading(true);
     setAttempt(value => value + 1);
   }
 
-  return { today, data, isLoading, failed, retry };
+  const recent = details?.today === today ? details : undefined;
+  const calendar = summary?.today === today ? summary : undefined;
+  const data = calendar || recent ? {
+    ...recent,
+    ...calendar,
+    partial: recent?.partial ?? true,
+  } : undefined;
+  return { today, data, isLoading, detailsLoading, detailsFailed, failed, retry, retryDetails };
 }

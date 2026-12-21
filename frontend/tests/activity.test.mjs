@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { dateBefore, nextStreakMilestone, summarizeActivity } from "../src/utils/activity.ts";
 
-test("a check-in bridges commit days and never doubles a day", () => {
+test("a check-in bridges contribution days and never doubles a day", () => {
   const today = "2026-04-01";
   const commits = [today, "2026-03-30"];
   const result = summarizeActivity(today, commits, { [today]: "", "2026-03-31": "Loops" });
@@ -12,10 +12,10 @@ test("a check-in bridges commit days and never doubles a day", () => {
   assert.equal(summarizeActivity(today, commits, {}).streak, 1);
 });
 
-test("a 30-day streak through yesterday includes the boundary commit only once", () => {
+test("a 30-day streak through yesterday includes the boundary contribution only once", () => {
   const today = "2026-03-31";
   const notes = Object.fromEntries(Array.from({ length: 29 }, (_, i) => [dateBefore(today, i + 1), ""]));
-  const result = summarizeActivity(today, [], notes, true);
+  const result = summarizeActivity(today, [dateBefore(today, 30)], notes);
   assert.equal(result.streak, 30);
   assert.equal(result.maxStreak, 30);
   assert.equal(result.activeDays, 29);
@@ -28,10 +28,19 @@ test("a broken streak keeps the longest run in the window", () => {
   assert.equal(result.maxStreak, 2);
 });
 
-test("milestones advance at each target and stop at the tracking limit", () => {
+test("milestones advance at each target beyond the tree window", () => {
   assert.equal(nextStreakMilestone(0), 1);
   assert.equal(nextStreakMilestone(6), 7);
   assert.equal(nextStreakMilestone(7), 14);
   assert.equal(nextStreakMilestone(29), 30);
-  assert.equal(nextStreakMilestone(30), undefined);
+  assert.equal(nextStreakMilestone(91), 100);
+});
+
+test("a long streak survives an open day without expanding tree stats", () => {
+  const today = "2026-12-20";
+  const days = Array.from({ length: 91 }, (_, i) => dateBefore(today, i + 1));
+  const result = summarizeActivity(today, days, {});
+  assert.equal(result.streak, 91);
+  assert.equal(result.maxStreak, 91);
+  assert.equal(result.activeDays, 29);
 });
