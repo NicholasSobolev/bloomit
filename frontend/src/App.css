@@ -202,7 +202,8 @@ dialog p { margin-top: 16px; color: var(--muted); }
   .compact-streak { display: flex; align-items: center; gap: 3px; font-size: 14px; color: var(--green); }
 }
 .identity h1 { font-size: 20px; font-weight: 550; letter-spacing: -.035em; }
-.identity p, dt, .week li, .results p, .results small, .results time, .details small { font-size: 13px; color: var(--muted); }
+.streak h2 { display: flex; align-items: center; gap: 8px; color: var(--green); font-size: 24px; font-weight: 550; letter-spacing: -.035em; }
+.streak p, dt, .week li, .results p, .results small, .results time, .details small { font-size: 13px; color: var(--muted); }
 .week h2, .summary { font-size: 14px; }
 .week ol { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 6px; margin-top: 12px; }
 .week li { text-align: center; font-size: 12px; }
@@ -210,7 +211,7 @@ dialog p { margin-top: 16px; color: var(--muted); }
 .week .coded { color: #cdf7d8; background: #195445; }
 .summary { padding-block: 14px; border-block: 1px solid var(--line); }
 .summary summary { cursor: pointer; color: var(--muted); }
-.summary dl { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px 6px; margin-top: 14px; }
+.summary dl { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px 6px; margin-top: 14px; }
 .summary dl div { display: flex; flex-direction: column-reverse; justify-content: end; }
 .summary dd { font-size: 18px; overflow-wrap: anywhere; color: var(--green); }
 .activity { flex: 1; min-height: 245px; gap: 13px; }
@@ -242,7 +243,7 @@ dialog p { margin-top: 16px; color: var(--muted); }
   .dashboard main { flex-direction: column; gap: 16px; padding-block: 14px 18px; }
   .dashboard aside, #sidebar:not([hidden]) { display: contents; }
   .sidebar-toggle, .resize-handle { display: none; }
-  .identity, .week, .summary, .dashboard .activity { margin-inline: 18px; }
+  .identity, .streak, .week, .summary, .dashboard .activity { margin-inline: 18px; }
   .identity { padding: 0; }
   .canvas { order: 1; flex: none; height: clamp(300px, 46svh, 500px); }
   .week, .summary, .dashboard .activity { order: 2; }
