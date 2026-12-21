@@ -143,7 +143,7 @@ export default function LoggedInView({
               </Avatar.Root>
               {compact ? (
                 <span className="compact-streak" aria-label={streakLabel}>
-                  <FaFire aria-hidden /> {streak}
+                  <FaFire className="streak-flame" aria-hidden /> {streak}
                 </span>
               ) : (
                 <h1>{username || "My tree"}</h1>
@@ -151,7 +151,7 @@ export default function LoggedInView({
             </div>
             {!compact && (
               <section className="streak" aria-label="Streak">
-                <h2><FaFire aria-hidden /> {streakLabel}</h2>
+                <h2><FaFire className="streak-flame" aria-hidden /> {streakLabel}</h2>
                 <p>Longest (30-day window): {formatDays(maxStreak)}</p>
                 <p>{milestone ? `Next milestone: ${formatDays(milestone)}` : "30-day milestone reached"}</p>
                 {ownTree && streak > 0 && !dates.has(today) && <p>Code today to keep it going.</p>}

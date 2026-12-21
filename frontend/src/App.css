@@ -202,6 +202,8 @@ dialog p { margin-top: 16px; color: var(--muted); }
   .compact-streak { display: flex; align-items: center; gap: 3px; font-size: 14px; color: var(--green); }
 }
 .identity h1 { font-size: 20px; font-weight: 550; letter-spacing: -.035em; }
+.streak-flame { color: #ffad42; }
+.light .streak-flame { color: #b74700; }
 .streak h2 { display: flex; align-items: center; gap: 8px; color: var(--green); font-size: 24px; font-weight: 550; letter-spacing: -.035em; }
 .streak p, dt, .week li, .results p, .results small, .results time, .details small { font-size: 13px; color: var(--muted); }
 .week h2, .summary { font-size: 14px; }
