@@ -289,3 +289,71 @@ class ActivityTests(TestCase):
             response = app.test_client().get("/commit_activity?username=learner&timezone=America/Toronto")
         self.assertEqual(response.get_json()["merged_prs"], 3)
         self.assertIn("merged:>=2026-03-01T05:00:00Z", get.call_args_list[1].kwargs["params"]["q"])
+
+    def test_history_batches_years_and_stops_before_the_summary_window(self):
+        def user(years):
+            return {f"y{year}": {"contributionCalendar": {"weeks": [{"contributionDays": [
+                {"date": (datetime(year, 1, 1) + timedelta(days=i)).date().isoformat(), "contributionCount": 1}
+                for i in range((datetime(year + 1, 1, 1) - datetime(year, 1, 1)).days)
+            ]}]}} for year in years}
+
+        payloads = [
+            {"contributionsCollection": {"contributionYears": list(range(2026, 2018, -1))}},
+            user(range(2025, 2020, -1)),
+            user([2020, 2019]),
+        ]
+        with patch.dict("os.environ", {"GITHUB_PUBLIC_TOKEN": "fixture"}), patch(
+            "app.datetime", wraps=datetime
+        ) as clock, patch("contributions.requests.post") as post:
+            clock.now.return_value = self.now
+            post.return_value.json.side_effect = [{"data": {"user": payload}} for payload in payloads]
+            client = app.test_client()
+            days = client.get("/commit_activity?username=learner&part=history").get_json()
+            self.assertEqual(client.get("/commit_activity?username=learner&part=history").get_json(), days)
+        self.assertEqual(post.call_count, 3)
+        self.assertEqual(days[0], "2019-01-01")
+        # The summary covers the 365 days from 2025-04-01 through today.
+        self.assertEqual(days[-1], "2025-03-31")
+        self.assertEqual(len(days), (datetime(2025, 4, 1) - datetime(2019, 1, 1)).days)
+
+    def test_history_needs_a_token_and_reports_failures(self):
+        url = "/commit_activity?username=learner&part=history"
+        with patch("contributions.requests.post", side_effect=requests.Timeout()) as post:
+            self.assertEqual(app.test_client().get(url).status_code, 503)
+            post.assert_not_called()
+            with patch.dict("os.environ", {"GITHUB_PUBLIC_TOKEN": "fixture"}):
+                self.assertEqual(app.test_client().get(url).status_code, 502)
+
+    def test_incomplete_graphql_calendar_falls_back_to_public_calendar(self):
+        user = {
+            "history": {"contributionYears": [2026], "contributionCalendar": {"weeks": [
+                {"contributionDays": [{"date": "2026-03-31", "contributionCount": 1}]}
+            ]}},
+            "current": {"totalCommitContributions": 1, "restrictedContributionsCount": 0},
+        }
+        with patch.dict("os.environ", {"GITHUB_PUBLIC_TOKEN": "fixture"}), patch(
+            "app.datetime", wraps=datetime
+        ) as clock, patch("contributions.requests.post") as post, patch("app.requests.get") as get, self.assertLogs("app"):
+            clock.now.return_value = self.now
+            post.return_value.json.return_value = {"data": {"user": user}}
+            get.return_value.text = self.calendar(range(12))
+            data = app.test_client().get("/commit_activity?username=learner&part=summary").get_json()
+        self.assertEqual(data["streak"], 12)
+
+    def test_summary_failure_is_not_cached(self):
+        url = "/commit_activity?username=learner&part=summary"
+        with patch("app.datetime", wraps=datetime) as clock, patch("app.requests.get") as get:
+            clock.now.return_value = self.now
+            get.side_effect = requests.Timeout()
+            with self.assertLogs("app"):
+                self.assertEqual(app.test_client().get(url).status_code, 502)
+            get.side_effect = [Mock(text=self.calendar([0]))]
+            self.assertEqual(app.test_client().get(url).get_json()["streak"], 1)
+
+    def test_invalid_requests_never_reach_github(self):
+        with patch("app.requests.get") as get:
+            for query in ["", "username=", "username=not/valid", f"username={'a' * 40}",
+                          "username=learner&timezone=Mars/Olympus"]:
+                with self.subTest(query=query):
+                    self.assertEqual(app.test_client().get(f"/commit_activity?{query}").status_code, 400)
+        get.assert_not_called()
