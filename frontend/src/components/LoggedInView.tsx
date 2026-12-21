@@ -207,6 +207,9 @@ export default function LoggedInView({
             commitDays={commitDays}
             onLoad={onTreeLoad}
           />
+          {compact && !ownTree && username && (
+            <span className="tree-owner"><span>{username}</span>’s tree</span>
+          )}
           {!treeLoaded && <Loading />}
         </section>
       </main>}

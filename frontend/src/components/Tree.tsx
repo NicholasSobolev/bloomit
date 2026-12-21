@@ -785,7 +785,7 @@ export default function Tree({
         overflow="hidden"
       />
 
-      <button className="fit" onClick={() => fit.current?.()} title="Fit tree to view">Fit</button>
+      <button className="fit" onClick={() => fit.current?.()}>Show full tree</button>
 
       {commitDays.length > 0 && <SortModeToggle
         commitSortMode={commitSortMode}

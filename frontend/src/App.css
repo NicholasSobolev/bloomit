@@ -233,7 +233,7 @@ dialog p { margin-top: 16px; color: var(--muted); }
 .details { width: min(92vw, 640px); overflow-wrap: anywhere; }
 .details .results { margin-top: 14px; max-height: 55dvh; }
 .details h2 { padding-right: 30px; }
-.canvas { position: relative; flex: 1; min-width: 0; display: grid; place-items: center; overflow: hidden; }
+.canvas { container-type: inline-size; position: relative; flex: 1; min-width: 0; display: grid; place-items: center; overflow: hidden; }
 .canvas canvas { touch-action: none; }
 .canvas .fit {
   position: absolute;
@@ -246,6 +246,21 @@ dialog p { margin-top: 16px; color: var(--muted); }
   font-size: 13px;
 }
 .canvas .fit:hover { background: var(--surface); }
+@container (width < 340px) {
+  .canvas .fit { top: auto; bottom: 12px; }
+}
+.canvas .tree-owner {
+  position: absolute;
+  bottom: 12px;
+  left: 16px;
+  max-width: 50%;
+  display: flex;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 13px;
+  pointer-events: none;
+}
+.canvas .tree-owner span { overflow: hidden; text-overflow: ellipsis; }
 .canvas .loading { min-height: 0; }
 @media (max-width: 800px) {
   .dashboard { height: auto; min-height: 100dvh; }
