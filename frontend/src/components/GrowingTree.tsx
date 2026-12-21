@@ -72,5 +72,5 @@ export default function GrowingTree() {
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  return <canvas ref={canvas} width={1600} height={1360} className="hero-tree" role="img" aria-label="A fractal tree growing new branches and leaves" />;
+  return <canvas ref={canvas} width={1600} height={1360} role="img" aria-label="A fractal tree growing new branches and leaves" />;
 }

@@ -1,5 +1,11 @@
 @import "@fontsource-variable/rubik";
 
+@font-face {
+  font-family: Gelasio;
+  src: url("/fonts/gelasio-latin-400-normal.woff2") format("woff2");
+  font-display: swap;
+}
+
 body {
   --paper: #100f0e;
   --ink: #f4eee4;
@@ -58,7 +64,7 @@ nav :is(a,button):hover, dialog button:hover { color: var(--green); }
   padding: 16px 0 8vh;
 }
 .hero h1 {
-  font: 400 clamp(52px, 6.25vw, 104px)/1.02 Georgia, "Times New Roman", serif;
+  font: 400 clamp(52px, 6.25vw, 104px)/1.02 Gelasio, Georgia, "Times New Roman", serif;
   letter-spacing: -.048em;
 }
 .hero section { position: relative; z-index: 1; }
@@ -69,7 +75,27 @@ nav :is(a,button):hover, dialog button:hover { color: var(--green); }
   line-height: 1.55;
   max-width: 24em;
 }
-.hero-tree { width: 111%; max-width: 86vh; justify-self: center; }
+.hero-tree { width: 111%; max-width: min(86vh, max(400px, 94svh - 164px)); justify-self: center; }
+.hero-tree canvas { width: 100%; }
+.hero-tree figcaption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: min(284px, 90vw);
+  margin: -4px auto 0;
+  padding: 10px 8px 10px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  color: var(--muted);
+  text-align: left;
+  font-size: 13px;
+}
+.hero-tree strong { color: var(--ink); font-weight: 550; }
+.hero-tree figcaption span { display: block; color: var(--ink); font-size: 16px; }
+.hero-tree small { color: var(--green); font-size: 13px; }
+.hero-tree button { display: grid; place-items: center; width: 32px; height: 32px; }
+.hero-tree button:hover { color: var(--green); }
 .actions { width: min(100%, 398px); }
 .login, .profile-search {
   width: 100%;
@@ -129,7 +155,7 @@ dialog p { margin-top: 16px; color: var(--muted); }
 @media (max-width: 850px) {
   .landing header, .hero { width: 90%; }
   .hero { display: flex; flex-direction: column-reverse; justify-content: center; text-align: center; padding: 0 0 55px; }
-  .hero-tree { width: min(96vw, 38svh, 420px); max-width: none; }
+  .hero-tree { width: min(96vw, 34svh, 420px); max-width: none; min-width: min(284px, 90vw); }
   .hero h1 { font-size: clamp(42px, 11vw, 68px); line-height: 1.04; }
   .hero h1 { margin-top: 2svh; }
   .hero p { font-size: 16px; margin: 16px auto 24px; }

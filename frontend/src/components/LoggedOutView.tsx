@@ -1,7 +1,7 @@
 import { apiBaseUrl, loginConfigError } from "../api";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FaGithub } from "react-icons/fa";
-import { FiArrowUpRight, FiX } from "react-icons/fi";
+import { FiArrowUpRight, FiPause, FiPlay, FiX } from "react-icons/fi";
 import Brand from "./Brand";
 import GrowingTree from "./GrowingTree";
 import ThemeToggle from "./ThemeToggle";
@@ -49,7 +49,10 @@ export default function LoggedOutView({ onStart, onLogin, onViewProfile }: Logge
             )}
           </div>
         </section>
-        <GrowingTree />
+        <figure className="hero-tree">
+          <GrowingTree />
+          <TreeCaption />
+        </figure>
       </main>
       <dialog ref={help} aria-labelledby="help-title">
         <button aria-label="Close" onClick={() => help.current?.close()}><FiX /></button>
@@ -59,5 +62,43 @@ export default function LoggedOutView({ onStart, onLogin, onViewProfile }: Logge
         <p>Group commits by date or repository, then select a highlighted leaf to see the details.</p>
       </dialog>
     </div>
+  );
+}
+
+const examples = [
+  { name: "Maya", days: 23, commits: 68, improvement: 15 },
+  { name: "Eli", days: 18, commits: 42, improvement: 20 },
+  { name: "Noor", days: 27, commits: 93, improvement: 8 },
+];
+
+function TreeCaption() {
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const example = examples[index];
+
+  useEffect(() => {
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = () => setPaused(motion.matches);
+    motion.addEventListener("change", onChange);
+    return () => motion.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    if (paused) return;
+    const timer = window.setInterval(() => setIndex(i => (i + 1) % examples.length), 6000);
+    return () => window.clearInterval(timer);
+  }, [paused]);
+
+  return (
+    <figcaption>
+      <div>
+        <strong>{example.name}</strong> · Example · Last 30 days
+        <span>{example.days} active days · {example.commits} commits</span>
+        <small>+{example.improvement}% coding activity</small>
+      </div>
+      <button aria-label={paused ? "Play examples" : "Pause examples"} onClick={() => setPaused(!paused)}>
+        {paused ? <FiPlay /> : <FiPause />}
+      </button>
+    </figcaption>
   );
 }
