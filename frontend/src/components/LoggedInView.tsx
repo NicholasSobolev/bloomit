@@ -12,11 +12,15 @@ import ActivityList from "./tree/ActivityList";
 import ProfileSearchInput from "./ProfileSearchInput";
 
 import { type CommitDay, useCommitData } from "../hooks/useCommitData";
-import { dateBefore, readCheckIns, summarizeActivity, type CheckIns } from "../utils/activity";
+import { dateBefore, nextStreakMilestone, readCheckIns, summarizeActivity, type CheckIns } from "../utils/activity";
 import CheckIn from "./CheckIn";
 import { toaster } from "./ui/toast";
 
 const noCommits: CommitDay[] = [];
+
+function formatDays(days: number) {
+  return `${days} ${days === 1 ? "day" : "days"}`;
+}
 
 interface LoggedInViewProps {
   signedIn: boolean;
@@ -43,7 +47,7 @@ export default function LoggedInView({
   const onTreeLoad = useCallback(() => setTreeLoaded(true), []);
   const storageKey = username ? `bloomit:check-ins:github:${username.toLowerCase()}` : "bloomit:check-ins:guest";
   const [checkIns, setCheckIns] = useState<CheckIns>(() => ownTree ? readCheckIns(storageKey) : {});
-  const { activeDays, activeDaysThisMonth, streak, maxStreak, dates } =
+  const { activeDays, streak, maxStreak, dates } =
     summarizeActivity(today, commitDays.map(day => day.date), checkIns, data?.today === today && data.active_before_window);
 
   function saveCheckIns(next: CheckIns) {
@@ -83,9 +87,8 @@ export default function LoggedInView({
     };
   });
 
-  const streakLabel = streak
-    ? `${streak}-day streak${dates.has(today) ? "" : ", code today to keep it going"}`
-    : `${activeDaysThisMonth} active ${activeDaysThisMonth === 1 ? "day" : "days"} this month`;
+  const milestone = nextStreakMilestone(streak);
+  const streakLabel = streak ? `${streak}-day streak` : "No current streak";
 
   useEffect(() => {
     if (!username) return;
@@ -133,22 +136,27 @@ export default function LoggedInView({
             <FiSidebar />
           </button>
           <div id="sidebar">
-            <div className="identity" title={compact ? `${username || "My tree"} · ${streak}-day streak` : undefined}>
+            <div className="identity" title={compact ? `${username || "My tree"} · ${streakLabel}` : undefined}>
               <Avatar.Root size={compact ? "sm" : "lg"}>
                 <Avatar.Fallback name={username || "My tree"} />
                 <Avatar.Image alt={username || "My tree"} src={username ? avatarUrl || `https://github.com/${username}.png?size=96` : "/sprout.svg"} />
               </Avatar.Root>
               {compact ? (
-                <span className="compact-streak" aria-label={`${streak}-day streak`}>
-                  <FaFire aria-hidden /> {streak}
+                <span className="compact-streak" aria-label={streakLabel}>
+                  <FaFire className="streak-flame" aria-hidden /> {streak}
                 </span>
               ) : (
-                <div>
-                  <h1>{username || "My tree"}</h1>
-                  <p>{streakLabel}</p>
-                </div>
+                <h1>{username || "My tree"}</h1>
               )}
             </div>
+            {!compact && (
+              <section className="streak" aria-label="Streak">
+                <h2><FaFire className="streak-flame" aria-hidden /> {streakLabel}</h2>
+                <p>Longest (30-day window): {formatDays(maxStreak)}</p>
+                <p>{milestone ? `Next milestone: ${formatDays(milestone)}` : "30-day milestone reached"}</p>
+                {ownTree && streak > 0 && !dates.has(today) && <p>Code today to keep it going.</p>}
+              </section>
+            )}
             {ownTree && <CheckIn today={today} entries={checkIns} onChange={saveCheckIns} />}
             <section className="week">
               <h2>Last 7 days</h2>
@@ -165,9 +173,7 @@ export default function LoggedInView({
               <dl>
                 {data && <StatsCard value={data.total_commits.toLocaleString()} label="Commits" />}
                 <StatsCard value={activeDays} label="Active days" />
-                <StatsCard value={streak} label="Streak" />
                 {data && <StatsCard value={data.merged_prs ?? "N/A"} label="Merged PRs" />}
-                <StatsCard value={maxStreak} label="Best streak" />
                 {data && <StatsCard value={`${data.growth_velocity_pct > 0 ? "+" : ""}${data.growth_velocity_pct.toFixed(1)}%`} label="vs prior 30 days" />}
               </dl>
             </details>

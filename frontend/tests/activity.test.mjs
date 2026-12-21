@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dateBefore, summarizeActivity } from "../src/utils/activity.ts";
+import { dateBefore, nextStreakMilestone, summarizeActivity } from "../src/utils/activity.ts";
 
 test("a check-in bridges commit days and never doubles a day", () => {
   const today = "2026-04-01";
@@ -17,6 +17,21 @@ test("a 30-day streak through yesterday includes the boundary commit only once",
   const notes = Object.fromEntries(Array.from({ length: 29 }, (_, i) => [dateBefore(today, i + 1), ""]));
   const result = summarizeActivity(today, [], notes, true);
   assert.equal(result.streak, 30);
+  assert.equal(result.maxStreak, 30);
   assert.equal(result.activeDays, 29);
   assert.equal(result.activeDaysThisMonth, 30);
+});
+
+test("a broken streak keeps the longest run in the window", () => {
+  const result = summarizeActivity("2026-04-01", ["2026-03-28", "2026-03-29"], {});
+  assert.equal(result.streak, 0);
+  assert.equal(result.maxStreak, 2);
+});
+
+test("milestones advance at each target and stop at the tracking limit", () => {
+  assert.equal(nextStreakMilestone(0), 1);
+  assert.equal(nextStreakMilestone(6), 7);
+  assert.equal(nextStreakMilestone(7), 14);
+  assert.equal(nextStreakMilestone(29), 30);
+  assert.equal(nextStreakMilestone(30), undefined);
 });

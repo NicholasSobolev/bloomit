@@ -6,6 +6,10 @@ export function dateBefore(today: string, days: number) {
   return date.toISOString().slice(0, 10);
 }
 
+export function nextStreakMilestone(streak: number) {
+  return [1, 3, 7, 14, 21, 30].find(days => days > streak);
+}
+
 export function summarizeActivity(today: string, commitDates: string[], checkIns: CheckIns, activeBeforeWindow = false) {
   const dates = new Set([...commitDates, ...Object.keys(checkIns)]);
   if (activeBeforeWindow) dates.add(dateBefore(today, 30));
