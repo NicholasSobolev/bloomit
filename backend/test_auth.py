@@ -1,10 +1,11 @@
 import os
+from hashlib import sha256
 from unittest import TestCase
 from unittest.mock import patch
 
 import requests
 
-from app import app, FRONTEND_ORIGIN, TOKEN_COOKIE
+from app import activity_cache, app, FRONTEND_ORIGIN, TOKEN_COOKIE
 
 
 class AuthTests(TestCase):
@@ -82,3 +83,48 @@ class AuthTests(TestCase):
         with self.assertLogs("app", level="ERROR"):
             self.assertEqual(self.client.post("/logout").status_code, 502)
         self.assertIsNone(self.client.get_cookie(TOKEN_COOKIE))
+
+    @patch("app.requests.get")
+    def test_expired_session_clears_cookie(self, get):
+        self.client.set_cookie(TOKEN_COOKIE, "fixture")
+        get.return_value.status_code = 401
+        self.assertEqual(self.client.get("/auth/user").status_code, 401)
+        self.assertIsNone(self.client.get_cookie(TOKEN_COOKIE))
+
+    @patch("app.requests.get")
+    def test_older_session_reports_missing_contribution_scope(self, get):
+        self.client.set_cookie(TOKEN_COOKIE, "fixture")
+        get.return_value.headers = {}
+        get.return_value.json.return_value = {"login": "fern", "avatar_url": "avatar"}
+        self.assertFalse(self.client.get("/auth/user").get_json()["can_read_contributions"])
+
+    @patch("app.requests.get", side_effect=requests.Timeout)
+    def test_profile_failure_keeps_session(self, get):
+        self.client.set_cookie(TOKEN_COOKIE, "fixture")
+        with self.assertLogs("app", level="ERROR"):
+            self.assertEqual(self.client.get("/auth/user").status_code, 502)
+        self.assertIsNotNone(self.client.get_cookie(TOKEN_COOKIE))
+
+    @patch("app.requests.delete")
+    def test_logout_removes_only_that_sessions_cached_activity(self, delete):
+        def key(token):
+            return (sha256(token.encode()).digest(), "fern", "UTC", None, "summary")
+
+        with patch.dict(activity_cache, {key("fixture"): (0, {}), key("other"): (0, {})}, clear=True):
+            self.client.set_cookie(TOKEN_COOKIE, "fixture")
+            self.client.post("/logout")
+            self.assertEqual(list(activity_cache), [key("other")])
+
+    @patch("app.requests.get")
+    def test_profile_search_limits_results_and_survives_failure(self, get):
+        self.assertEqual(self.client.get("/search_profiles?query=+").get_json(), {"profiles": []})
+        get.assert_not_called()
+        get.return_value.json.return_value = {"items": [
+            {"login": f"fern{i}", "avatar_url": "avatar", "html_url": "url", "id": i} for i in range(6)
+        ]}
+        profiles = self.client.get("/search_profiles?query=fern&limit=50").get_json()["profiles"]
+        self.assertEqual(len(profiles), 4)
+        self.assertEqual(profiles[0], {"login": "fern0", "avatar_url": "avatar", "html_url": "url"})
+        get.side_effect = requests.Timeout()
+        with self.assertLogs("app", level="ERROR"):
+            self.assertEqual(self.client.get("/search_profiles?query=fern").get_json(), {"profiles": []})

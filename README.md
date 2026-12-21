@@ -76,6 +76,22 @@ npm run dev
 
 The app will be available at `http://localhost:5173`.
 
+## Running Tests
+
+The frontend tests import TypeScript directly, so they need Node.js 22.18 or newer.
+
+```bash
+# Backend, from the project root
+cd backend
+python -m unittest
+
+# Frontend, from the project root
+cd frontend
+npm test
+```
+
+GitHub Actions runs both suites, plus the frontend lint and build, on every pull request and push to `main`.
+
 ## Built With
 
 - [React 19](https://react.dev/) + [TypeScript](https://www.typescriptlang.org/)

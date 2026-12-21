@@ -25,7 +25,7 @@ export function summarizeActivity(today: string, contributionDates: string[], ch
     if (date > today) break;
     if (date >= windowStart) activeDays++;
     streak = previous && previous === dateBefore(date, 1) ? streak + 1 : 1;
-    maxStreak = Math.max(streak, streak);
+    maxStreak = Math.max(maxStreak, streak);
     previous = date;
   }
   if (previous && previous < dateBefore(today, 1)) streak = 0;

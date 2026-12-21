@@ -44,3 +44,14 @@ test("a long streak survives an open day without expanding tree stats", () => {
   assert.equal(result.maxStreak, 91);
   assert.equal(result.activeDays, 29);
 });
+
+test("a shorter current streak does not replace the best streak", () => {
+  const result = summarizeActivity("2026-04-10", ["2026-04-01", "2026-04-02", "2026-04-03", "2026-04-09", "2026-04-10"], {});
+  assert.equal(result.streak, 2);
+  assert.equal(result.maxStreak, 3);
+});
+
+test("milestones continue yearly after the first year", () => {
+  assert.equal(nextStreakMilestone(364), 365);
+  assert.equal(nextStreakMilestone(365), 730);
+});
