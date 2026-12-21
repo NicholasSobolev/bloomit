@@ -28,10 +28,19 @@ test("a broken streak keeps the longest run in the window", () => {
   assert.equal(result.maxStreak, 2);
 });
 
-test("milestones advance at each target and stop at the tracking limit", () => {
+test("milestones advance at each target beyond the tree window", () => {
   assert.equal(nextStreakMilestone(0), 1);
   assert.equal(nextStreakMilestone(6), 7);
   assert.equal(nextStreakMilestone(7), 14);
   assert.equal(nextStreakMilestone(29), 30);
-  assert.equal(nextStreakMilestone(30), undefined);
+  assert.equal(nextStreakMilestone(91), 100);
+});
+
+test("a long streak survives an open day without expanding tree stats", () => {
+  const today = "2026-12-20";
+  const days = Array.from({ length: 91 }, (_, i) => dateBefore(today, i + 1));
+  const result = summarizeActivity(today, days, {});
+  assert.equal(result.streak, 91);
+  assert.equal(result.maxStreak, 91);
+  assert.equal(result.activeDays, 29);
 });

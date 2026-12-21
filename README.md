@@ -37,9 +37,14 @@ Create `backend/.env` with these settings.
 ```dotenv
 GITHUB_CLIENT_ID=your_client_id
 GITHUB_CLIENT_SECRET=your_client_secret
+GITHUB_PUBLIC_TOKEN=your_public_read_token
 GITHUB_REDIRECT_URI=http://localhost:5173/
 FLASK_DEBUG=0
 ```
+
+GitHub sign-in requests `read:user` so the contribution calendar can include private activity. Reconnect older sessions to grant this scope. GitHub may still withhold contribution types. Bloomit counts those days and contributions without guessing which were commits.
+
+For signed-out GraphQL lookups, set `GITHUB_PUBLIC_TOKEN` to a fine-grained personal access token with public repositories (read-only) and no additional permissions. Keep it in the backend environment only. Without it, signed-out profiles use the public calendar and may lack historical records and commit totals.
 
 Set the GitHub OAuth app callback URL to match `GITHUB_REDIRECT_URI`. The default is `http://localhost:5173/`. Open Bloomit on that same origin so the browser can verify the login state. The frontend reads the redirect URI from GET `/auth/config`. Keep the client secret on the backend. Debug mode is off by default.
 

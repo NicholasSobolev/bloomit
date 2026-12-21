@@ -59,9 +59,10 @@ class AuthTests(TestCase):
         self.assertEqual(self.client.get("/auth/user").status_code, 204)
         get.assert_not_called()
         self.client.set_cookie(TOKEN_COOKIE, "fixture")
+        get.return_value.headers = {"X-OAuth-Scopes": "read:user"}
         get.return_value.json.return_value = {"login": "fern", "avatar_url": "avatar", "private": True}
         result = self.client.get("/auth/user")
-        self.assertEqual(result.get_json(), {"login": "fern", "avatar_url": "avatar"})
+        self.assertEqual(result.get_json(), {"login": "fern", "avatar_url": "avatar", "can_read_contributions": True})
         self.assertEqual(get.call_args.kwargs["headers"]["Authorization"], "Bearer fixture")
 
     def test_origin_restrictions(self):

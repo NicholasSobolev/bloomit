@@ -8,7 +8,7 @@ import LoggedOutView from "./components/LoggedOutView";
 const LoggedInView = lazy(() => import("./components/LoggedInView"));
 
 function App() {
-  const { username, avatarUrl, isInitializing, login, logout } = useGitHubAuth();
+  const { username, avatarUrl, needsReconnect, isInitializing, login, logout } = useGitHubAuth();
   const [profile, setProfile] = useState("");
   const [guest, setGuest] = useState(() => sessionStorage.getItem("guest") === "true");
   const localTree = guest && !username;
@@ -47,6 +47,7 @@ function App() {
           ownTree={ownTree}
           onViewProfile={viewProfile}
           onShowMyProfile={profile && (username || localTree) ? () => setProfile("") : undefined}
+          onReconnect={ownTree && needsReconnect ? login : undefined}
           onLogout={exit}
         />
       )}

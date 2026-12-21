@@ -29,6 +29,7 @@ interface LoggedInViewProps {
   avatarUrl: string;
   onViewProfile: (username: string) => void;
   onShowMyProfile?: () => void;
+  onReconnect?: () => void;
   onLogout: () => void;
 }
 
@@ -39,9 +40,10 @@ export default function LoggedInView({
   avatarUrl,
   onViewProfile,
   onShowMyProfile,
+  onReconnect,
   onLogout,
 }: LoggedInViewProps) {
-  const { today, data, isLoading, failed, retry } = useCommitData(username);
+  const { today, data, isLoading, detailsLoading, detailsFailed, failed, retry, retryDetails } = useCommitData(username);
   const commitDays = data?.commit_days ?? noCommits;
   const [highlightedUrl, setHighlightedUrl] = useState<string | null>(null);
   const [treeLoaded, setTreeLoaded] = useState(false);
@@ -49,10 +51,19 @@ export default function LoggedInView({
   const storageKey = username ? `bloomit:check-ins:github:${username.toLowerCase()}` : "bloomit:check-ins:guest";
   const [checkIns, setCheckIns] = useState<CheckIns>(() => ownTree ? readCheckIns(storageKey) : {});
   const calendarAvailable = !username || (data?.today === today && data.contribution_days != null);
-  const partial = data?.total_commits === null;
-  const { activeDays, streak, maxStreak, dates } = useMemo(
+  const partial = data?.partial ?? false;
+  const restricted = data?.restricted_contributions;
+  const total = data?.total_contributions;
+  const growth = total == null ? null : data?.growth_velocity_pct;
+  const recent = useMemo(
     () => summarizeActivity(today, data?.contribution_days ?? [], checkIns),
-    [today, data, checkIns],
+    [today, data?.contribution_days, checkIns],
+  );
+
+  const { activeDays, dates } = recent;
+  const { streak, maxStreak } = useMemo(
+    () => data?.earlier ? summarizeActivity(today, [...data.earlier, ...dates], {}) : recent,
+    [today, data?.earlier, dates, recent],
   );
 
   function saveCheckIns(next: CheckIns) {
@@ -84,20 +95,24 @@ export default function LoggedInView({
 
   const week = Array.from({ length: 7 }, (_, index) => {
     const key = dateBefore(today, 6 - index);
-    const count = commitDays.find(day => day.date === key)?.count ?? 0;
+    const contributions = data?.daily_contributions;
+    const count = contributions ? contributions[key] ?? 0 : commitDays.find(day => day.date === key)?.count ?? 0;
     const active = dates.has(key);
+    const description = contributions ? `${count} contributions`
+      : partial ? "Partial commit data" : `${count} commits`;
     const marker = active ? "✓" : calendarAvailable ? "·" : "?";
     return {
       key,
       day: new Date(key).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" }),
       active,
-      label: count ? `${count}${partial ? "+" : ""}` : marker,
-      title: `${key} • ${partial ? "Partial commit data" : `${count} commits`}${active ? ", active" : ""}`,
+      label: count ? `${count}${partial && !contributions ? "+" : ""}` : marker,
+      title: `${key} • ${description}${active ? ", active" : ""}`,
     };
   });
 
+  const pendingHistory = data?.has_history && streak >= 364 && dates.has(dateBefore(today, 364));
   const milestone = nextStreakMilestone(streak);
-  const streakLabel = !calendarAvailable ? "Streak unavailable" : streak ? `${streak}-day streak` : "No current streak";
+  const streakLabel = !calendarAvailable ? "Streak unavailable" : pendingHistory ? `${streak}+ day streak` : streak ? `${streak}-day streak` : "No current streak";
 
   useEffect(() => {
     if (!username) return;
@@ -131,7 +146,7 @@ export default function LoggedInView({
       </header>
       {failed && (
         <div className="activity-error" role="alert">
-          <p>Couldn’t load GitHub activity for {username}.{data && ` Showing results from ${data.today}.`}</p>
+          <p>Couldn’t load the GitHub calendar for {username}.</p>
           <button onClick={retry} disabled={isLoading}>{isLoading ? "Retrying…" : "Retry"}</button>
           {!data && ownTree && <CheckIn today={today} entries={checkIns} onChange={saveCheckIns} />}
         </div>
@@ -163,15 +178,15 @@ export default function LoggedInView({
                 <h2><FaFire className="streak-flame" aria-hidden /> {streakLabel}</h2>
                 {!calendarAvailable && <p>GitHub calendar unavailable. Only local check-ins count toward growth.</p>}
                 {calendarAvailable && <>
-                  <p>Longest (30-day window): {formatDays(maxStreak)}</p>
-                  <p>{milestone ? `Next milestone: ${formatDays(milestone)}` : "30-day milestone reached"}</p>
+                  <p>Longest observed: {formatDays(maxStreak)}</p>
+                  {!pendingHistory && <p>Next milestone: {formatDays(milestone)}</p>}
                   {ownTree && streak > 0 && !dates.has(today) && <p>Code today to keep it going.</p>}
                 </>}
               </section>
             )}
             {ownTree && <CheckIn today={today} entries={checkIns} onChange={saveCheckIns} />}
             <section className="week">
-              <h2>Last 7 days</h2>
+              <h2>{data?.daily_contributions ? "Contributions · Last 7 days" : "Last 7 days"}</h2>
               <ol>
                 {week.map(({ key, day, label, active, title }) => (
                   <li key={key} title={title}>
@@ -183,13 +198,25 @@ export default function LoggedInView({
             <details className="summary">
               <summary>Last 30 days</summary>
               <dl>
-                {data && <StatsCard value={data.total_commits?.toLocaleString() ?? "N/A"} label="Commits" />}
+                {data && <StatsCard value={total?.toLocaleString() ?? "N/A"} label="Contributions" />}
+                {data && <StatsCard value={growth == null ? "N/A" : `${growth > 0 ? "+" : ""}${growth.toFixed(1)}%`} label="vs prior 30 days" />}
+                {data && <StatsCard value={data.total_commits?.toLocaleString() ?? "N/A"} label={restricted === 0 && !onReconnect ? "Commits" : "Visible commits"} />}
                 <StatsCard value={calendarAvailable ? activeDays : "N/A"} label="Active days" />
                 {data && <StatsCard value={data.merged_prs ?? "N/A"} label="Merged PRs" />}
-                {data && <StatsCard value={data.growth_velocity_pct === null ? "N/A" : `${data.growth_velocity_pct > 0 ? "+" : ""}${data.growth_velocity_pct.toFixed(1)}%`} label="vs prior 30 days" />}
               </dl>
+              {restricted != null && restricted > 0 && (
+                <p>{restricted.toLocaleString()} private contributions included. GitHub hides their types.</p>
+              )}
+              {onReconnect && <button onClick={onReconnect}>Reconnect GitHub for private activity</button>}
             </details>
-            {username && <ActivityList partial={partial} commitDays={commitDays} onHighlight={setHighlightedUrl} />}
+            {username && <ActivityList
+              partial={partial}
+              loading={detailsLoading}
+              failed={detailsFailed}
+              onRetry={retryDetails}
+              commitDays={commitDays}
+              onHighlight={setHighlightedUrl}
+            />}
           </div>
           {!collapsed && (
             <div className="resize-handle" role="separator" aria-label="Resize sidebar"
