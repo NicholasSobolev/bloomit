@@ -75,15 +75,18 @@ nav :is(a,button):hover, dialog button:hover { color: var(--green); }
   line-height: 1.55;
   max-width: 24em;
 }
-.hero-tree { width: 111%; max-width: min(86vh, max(400px, 94svh - 164px)); justify-self: center; }
+.hero-tree { position: relative; width: 111%; max-width: 86vh; justify-self: center; }
 .hero-tree canvas { width: 100%; }
 .hero-tree figcaption {
+  position: absolute;
+  left: 6%;
+  bottom: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  width: min(284px, 90vw);
-  margin: -4px auto 0;
-  padding: 10px 8px 10px 16px;
+  gap: 10px;
+  max-width: 94%;
+  padding: 8px 5px 8px 12px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 11px;
@@ -91,11 +94,32 @@ nav :is(a,button):hover, dialog button:hover { color: var(--green); }
   text-align: left;
   font-size: 13px;
 }
+.hero-tree figcaption img { border-radius: 50%; }
 .hero-tree strong { color: var(--ink); font-weight: 550; }
-.hero-tree figcaption span { display: block; color: var(--ink); font-size: 16px; }
+.hero-tree figcaption span { display: block; color: var(--ink); font-size: 15px; }
 .hero-tree small { color: var(--green); font-size: 13px; }
 .hero-tree button { display: grid; place-items: center; width: 32px; height: 32px; }
 .hero-tree button:hover { color: var(--green); }
+.hero-highlight { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .hero-tree figcaption { animation: caption-in 1.4s ease-out; }
+  .hero-highlight {
+    display: block;
+    position: absolute;
+    width: clamp(48px, 11%, 80px);
+    transform: translate(-50%, -50%);
+    filter: drop-shadow(0 0 6px #b4ff78);
+    pointer-events: none;
+    animation: leaf-glow 1.6s ease-in-out forwards;
+  }
+}
+@keyframes caption-in {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+@keyframes leaf-glow {
+  0%, 100% { opacity: 0; }
+  25%, 55% { opacity: 1; }
+}
 .actions { width: min(100%, 398px); }
 .login, .profile-search {
   width: 100%;
@@ -155,7 +179,9 @@ dialog p { margin-top: 16px; color: var(--muted); }
 @media (max-width: 850px) {
   .landing header, .hero { width: 90%; }
   .hero { display: flex; flex-direction: column-reverse; justify-content: center; text-align: center; padding: 0 0 55px; }
-  .hero-tree { width: min(96vw, 34svh, 420px); max-width: none; min-width: min(284px, 90vw); }
+  .hero-tree { width: min(96vw, 420px); max-width: none; }
+  .hero-tree figcaption { left: 2%; gap: 6px; max-width: 96%; }
+  .hero-tree figcaption span { font-size: 14px; }
   .hero h1 { font-size: clamp(42px, 11vw, 68px); line-height: 1.04; }
   .hero h1 { margin-top: 2svh; }
   .hero p { font-size: 16px; margin: 16px auto 24px; }
