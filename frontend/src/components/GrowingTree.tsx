@@ -1,7 +1,12 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { FiPause, FiPlay } from "react-icons/fi";
 import { generateSkeleton, mulberry32, treeGeometry } from "../utils/sketchUtils";
 
+const leafPath = "M0 0 Q-11 -15 0 -30 Q11 -15 0 0";
+type LeafPosition = { x: number; y: number; angle: number };
+
 export default function GrowingTree() {
+  const [highlights, setHighlights] = useState<LeafPosition[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -22,15 +27,16 @@ export default function GrowingTree() {
       openAt: leaf.depth + random() * 2,
       color: greens[Math.floor(random() * greens.length)],
     }));
-    const leafShape = new Path2D("M0 0 Q-11 -15 0 -30 Q11 -15 0 0");
+    const leafShape = new Path2D(leafPath);
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     let frame = 0;
     let start = 0;
 
-    const scale = Math.min(element.width / (right - left), element.height / height);
+    const { width: canvasWidth, height: canvasHeight } = element;
+    const scale = Math.min(canvasWidth / (right - left), canvasHeight / height);
     ctx.resetTransform();
-    ctx.clearRect(0, 0, element.width, element.height);
-    ctx.translate((element.width - (left + right) * scale) / 2, element.height - 8 * scale);
+    ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+    ctx.translate((canvasWidth - (left + right) * scale) / 2, canvasHeight - 8 * scale);
     ctx.scale(scale, scale);
     ctx.lineCap = "round";
     ctx.strokeStyle = "#905526";
@@ -65,12 +71,85 @@ export default function GrowingTree() {
       }
       previous = stage;
       ctx.globalAlpha = 1;
-      if (progress < 1) frame = requestAnimationFrame(draw);
+      if (progress < 1) {
+        frame = requestAnimationFrame(draw);
+        return;
+      }
+
+      // Anchor highlights to real leaves in the upper canopy, clear of the caption.
+      const transform = ctx.getTransform();
+      const canopy = buds.map(leaf => {
+        const point = transform.transformPoint(leaf);
+        return { x: point.x / canvasWidth, y: point.y / canvasHeight, angle: leaf.angle };
+      });
+      setHighlights(examples.map(({ target }) => {
+        const distance = (leaf: LeafPosition) => Math.hypot(leaf.x - target, leaf.y - 0.32);
+        return canopy.reduce((best, leaf) => distance(leaf) < distance(best) ? leaf : best);
+      }));
     }
 
     frame = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(frame);
   }, []);
 
-  return <canvas ref={canvas} width={1600} height={1360} className="hero-tree" role="img" aria-label="A fractal tree growing new branches and leaves" />;
+  return (
+    <figure className="hero-tree">
+      <canvas ref={canvas} width={1600} height={1360} role="img" aria-label="A fractal tree growing new branches and leaves" />
+      {highlights.length > 0 && <TreeCaption highlights={highlights} />}
+    </figure>
+  );
+}
+
+const examples = [
+  { name: "Maya", target: 0.28, days: 23, commits: 68, improvement: 15 },
+  { name: "Eli", target: 0.53, days: 18, commits: 42, improvement: 20 },
+  { name: "Noor", target: 0.76, days: 27, commits: 93, improvement: 8 },
+];
+
+function TreeCaption({ highlights }: { highlights: LeafPosition[] }) {
+  const [index, setIndex] = useState(0);
+  const [paused, setPaused] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const example = examples[index % examples.length];
+  const leaf = highlights[index % examples.length];
+
+  useEffect(() => {
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = () => setPaused(motion.matches);
+    motion.addEventListener("change", onChange);
+    return () => motion.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    if (paused) return;
+    const timer = window.setInterval(() => setIndex(i => i + 1), 6000);
+    return () => window.clearInterval(timer);
+  }, [paused]);
+
+  return (
+    <>
+      {index > 0 && (
+        <svg key={index} className="hero-highlight" aria-hidden="true" viewBox="-36 -36 72 72"
+          style={{
+            left: leaf.x * 100 + "%",
+            top: leaf.y * 100 + "%",
+            animationPlayState: paused ? "paused" : "running",
+          }}>
+          <circle r="17" stroke="#f4ffbd" strokeWidth="2" fill="#91ba4855" />
+          <path d={leafPath} transform={`rotate(${leaf.angle})`} fill="#b4ff78" />
+          <circle r="3.5" fill="#dcffb4" />
+        </svg>
+      )}
+      <figcaption aria-label="Sample coding activity">
+        <img width="38" height="38" src={`/portraits/${example.name.toLowerCase()}.jpg`} alt="" />
+        <div>
+          <strong>{example.name}</strong> · Last 30 days
+          <span>{example.days} active days · {example.commits} commits</span>
+          <small>+{example.improvement}% coding activity</small>
+        </div>
+        <button aria-label={paused ? "Play examples" : "Pause examples"} onClick={() => setPaused(!paused)}>
+          {paused ? <FiPlay /> : <FiPause />}
+        </button>
+      </figcaption>
+    </>
+  );
 }
