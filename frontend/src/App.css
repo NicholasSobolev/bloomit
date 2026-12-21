@@ -306,13 +306,14 @@ dialog p { margin-top: 16px; color: var(--muted); }
 }
 .canvas .tree-owner {
   position: absolute;
-  bottom: 12px;
-  left: 16px;
+  bottom: 20px;
+  left: 24px;
   max-width: 50%;
   display: flex;
   white-space: nowrap;
-  color: var(--muted);
-  font-size: 13px;
+  color: var(--ink);
+  font: 400 clamp(24px, 3cqi, 36px)/1.25 Gelasio, Georgia, "Times New Roman", serif;
+  letter-spacing: -.025em;
   pointer-events: none;
 }
 .canvas .tree-owner span { overflow: hidden; text-overflow: ellipsis; }
