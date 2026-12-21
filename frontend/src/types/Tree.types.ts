@@ -6,7 +6,7 @@ export interface Activity {
   userId: string;
   visitProfile?: string;
   today: string;
-  checkIns: Record<string, string>;
+  activityDates: ReadonlySet<string>;
   highlightedUrl: string | null;
   streak: number;
   activeDays: number;

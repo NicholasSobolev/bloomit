@@ -5,7 +5,7 @@ import ThemeToggle from "./ThemeToggle";
 import Tree from "./Tree";
 import Loading from "./Loading";
 import StatsCard from "./tree/StatsCard";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { FaFire } from "react-icons/fa";
 import { FiArrowLeft, FiSidebar } from "react-icons/fi";
 import ActivityList from "./tree/ActivityList";
@@ -48,8 +48,12 @@ export default function LoggedInView({
   const onTreeLoad = useCallback(() => setTreeLoaded(true), []);
   const storageKey = username ? `bloomit:check-ins:github:${username.toLowerCase()}` : "bloomit:check-ins:guest";
   const [checkIns, setCheckIns] = useState<CheckIns>(() => ownTree ? readCheckIns(storageKey) : {});
-  const { activeDays, streak, maxStreak, dates } =
-    summarizeActivity(today, commitDays.map(day => day.date), checkIns, data?.today === today && data.active_before_window);
+  const calendarAvailable = !username || (data?.today === today && data.contribution_days != null);
+  const partial = data?.total_commits === null;
+  const { activeDays, streak, maxStreak, dates } = useMemo(
+    () => summarizeActivity(today, data?.contribution_days ?? [], checkIns),
+    [today, data, checkIns],
+  );
 
   function saveCheckIns(next: CheckIns) {
     try {
@@ -80,16 +84,20 @@ export default function LoggedInView({
 
   const week = Array.from({ length: 7 }, (_, index) => {
     const key = dateBefore(today, 6 - index);
+    const count = commitDays.find(day => day.date === key)?.count ?? 0;
+    const active = dates.has(key);
+    const marker = active ? "✓" : calendarAvailable ? "·" : "?";
     return {
       key,
       day: new Date(key).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" }),
-      count: commitDays.find(day => day.date === key)?.count ?? 0,
-      checkedIn: Object.hasOwn(checkIns, key),
+      active,
+      label: count ? `${count}${partial ? "+" : ""}` : marker,
+      title: `${key} • ${partial ? "Partial commit data" : `${count} commits`}${active ? ", active" : ""}`,
     };
   });
 
   const milestone = nextStreakMilestone(streak);
-  const streakLabel = streak ? `${streak}-day streak` : "No current streak";
+  const streakLabel = !calendarAvailable ? "Streak unavailable" : streak ? `${streak}-day streak` : "No current streak";
 
   useEffect(() => {
     if (!username) return;
@@ -144,7 +152,7 @@ export default function LoggedInView({
               </Avatar.Root>
               {compact ? (
                 <span className="compact-streak" aria-label={streakLabel}>
-                  <FaFire className="streak-flame" aria-hidden /> {streak}
+                  <FaFire className="streak-flame" aria-hidden /> {calendarAvailable ? streak : "?"}
                 </span>
               ) : (
                 <h1>{username || "My tree"}</h1>
@@ -153,18 +161,21 @@ export default function LoggedInView({
             {!compact && (
               <section className="streak" aria-label="Streak">
                 <h2><FaFire className="streak-flame" aria-hidden /> {streakLabel}</h2>
-                <p>Longest (30-day window): {formatDays(maxStreak)}</p>
-                <p>{milestone ? `Next milestone: ${formatDays(milestone)}` : "30-day milestone reached"}</p>
-                {ownTree && streak > 0 && !dates.has(today) && <p>Code today to keep it going.</p>}
+                {!calendarAvailable && <p>GitHub calendar unavailable. Only local check-ins count toward growth.</p>}
+                {calendarAvailable && <>
+                  <p>Longest (30-day window): {formatDays(maxStreak)}</p>
+                  <p>{milestone ? `Next milestone: ${formatDays(milestone)}` : "30-day milestone reached"}</p>
+                  {ownTree && streak > 0 && !dates.has(today) && <p>Code today to keep it going.</p>}
+                </>}
               </section>
             )}
             {ownTree && <CheckIn today={today} entries={checkIns} onChange={saveCheckIns} />}
             <section className="week">
               <h2>Last 7 days</h2>
               <ol>
-                {week.map(({ key, day, count, checkedIn }) => (
-                  <li key={key} title={`${key} • ${count} commits${checkedIn ? ", checked in" : ""}`}>
-                    {day}<span className={count || checkedIn ? "coded" : ""}>{count || (checkedIn ? "✓" : "·")}</span>
+                {week.map(({ key, day, label, active, title }) => (
+                  <li key={key} title={title}>
+                    {day}<span className={active ? "coded" : ""}>{label}</span>
                   </li>
                 ))}
               </ol>
@@ -172,13 +183,13 @@ export default function LoggedInView({
             <details className="summary">
               <summary>Last 30 days</summary>
               <dl>
-                {data && <StatsCard value={data.total_commits.toLocaleString()} label="Commits" />}
-                <StatsCard value={activeDays} label="Active days" />
+                {data && <StatsCard value={data.total_commits?.toLocaleString() ?? "N/A"} label="Commits" />}
+                <StatsCard value={calendarAvailable ? activeDays : "N/A"} label="Active days" />
                 {data && <StatsCard value={data.merged_prs ?? "N/A"} label="Merged PRs" />}
-                {data && <StatsCard value={`${data.growth_velocity_pct > 0 ? "+" : ""}${data.growth_velocity_pct.toFixed(1)}%`} label="vs prior 30 days" />}
+                {data && <StatsCard value={data.growth_velocity_pct === null ? "N/A" : `${data.growth_velocity_pct > 0 ? "+" : ""}${data.growth_velocity_pct.toFixed(1)}%`} label="vs prior 30 days" />}
               </dl>
             </details>
-            {username && <ActivityList commitDays={commitDays} onHighlight={setHighlightedUrl} />}
+            {username && <ActivityList partial={partial} commitDays={commitDays} onHighlight={setHighlightedUrl} />}
           </div>
           {!collapsed && (
             <div className="resize-handle" role="separator" aria-label="Resize sidebar"
@@ -204,9 +215,9 @@ export default function LoggedInView({
         <section className="canvas" aria-label="Activity tree">
           <Tree
             highlightedUrl={compact ? null : highlightedUrl}
-            visitProfile={failed || isLoading ? undefined : username ? `github:${username.toLowerCase()}` : "guest"}
+            visitProfile={failed || isLoading || !calendarAvailable ? undefined : username ? `github:${username.toLowerCase()}` : "guest"}
             today={today}
-            checkIns={checkIns}
+            activityDates={dates}
             userId={username || "guest"}
             streak={streak}
             activeDays={activeDays}

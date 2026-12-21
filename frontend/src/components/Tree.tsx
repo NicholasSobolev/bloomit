@@ -12,7 +12,7 @@ import type { Activity, Bounds, LeafHit } from "../types/Tree.types.ts";
 export default function Tree({
   userId,
   visitProfile,
-  checkIns,
+  activityDates,
   today,
   highlightedUrl,
   streak,
@@ -328,11 +328,11 @@ export default function Tree({
         resetView();
         buildCommitAssignment();
         if (visitProfile) {
-          const dates = new Set(commitDays.map(day => day.date));
+          const commitDates = new Set(commitDays.map(day => day.date));
           const firstDay = dateBefore(today, 29);
-          const extraDates = Object.keys(checkIns).filter(date =>
-            date >= firstDay && date <= today && !dates.has(date));
-          const added = recordVisit(visitProfile, [...dates, ...extraDates]);
+          const dates = [...activityDates].filter(date => date >= firstDay && date <= today);
+          const extraDates = dates.filter(date => !commitDates.has(date));
+          const added = recordVisit(visitProfile, dates);
           if (commitSortMode === "date" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
             let extra = 0;
             commitLeafIndices.forEach((group, index) => {
@@ -758,7 +758,7 @@ export default function Tree({
       if (resumeTimer) clearTimeout(resumeTimer);
     };
   }, [
-    checkIns,
+    activityDates,
     today,
     visitProfile,
     commitDays,

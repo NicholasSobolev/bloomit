@@ -1,5 +1,7 @@
 import logging
 import os
+import re
+from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from flask import Flask, request, jsonify
 from flask_cors import CORS
@@ -167,6 +169,35 @@ def logout():
     return result
 
 
+class ContributionCalendar(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.days = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "td":
+            return
+        cell = dict(attrs)
+        if cell.get("data-level") in ("0", "1", "2", "3", "4"):
+            self.days[cell.get("data-date")] = cell["data-level"] != "0"
+
+
+def contribution_days(username, today):
+    # Public calendar dates are already day labels. Never forward the API token.
+    response = requests.get(
+        f"https://github.com/users/{username}/contributions", timeout=GITHUB_TIMEOUT
+    )
+    response.raise_for_status()
+    calendar = ContributionCalendar()
+    calendar.feed(response.text)
+    calendar.close()
+    window = [today - timedelta(days=i) for i in range(31)]
+    # A missing cell means unknown activity, not an inactive day.
+    if any(day.isoformat() not in calendar.days for day in window):
+        raise ValueError("Incomplete GitHub calendar")
+    return {day for day in window if calendar.days[day.isoformat()]}
+
+
 @app.route("/commit_activity", methods=["GET"])
 def get_commit_data():
     username = request.args.get("username")
@@ -179,10 +210,12 @@ def get_commit_data():
     today = now_utc.astimezone(viewer_zone).date()
     current_window_start = today - timedelta(days=29)
     previous_window_start = current_window_start - timedelta(days=30)
-    active_days = set()
 
     if not username:
         return jsonify({"error": "Missing username"}), 400
+
+    if not re.fullmatch(r"[a-zA-Z0-9-]{1,39}", username):
+        return jsonify({"error": "Invalid username"}), 400
 
     headers = github_headers()
 
@@ -196,18 +229,17 @@ def get_commit_data():
 
     try:
         page = 1
+        complete = False
         while True:
             search_resp = requests.get(
                 f"{GITHUB_API_URL}/search/commits",
                 timeout=GITHUB_TIMEOUT,
                 headers={**headers, "Accept": "application/vnd.github.cloak-preview"},
-                params={"q": search_query_commit, "per_page": 100, "page": page},
+                params={"q": search_query_commit, "sort": "author-date", "order": "desc",
+                        "per_page": 100, "page": page},
             )
             search_resp.raise_for_status()
             data = search_resp.json()
-
-            if data.get("incomplete_results"):
-                return jsonify({"error": "GitHub returned incomplete commit activity"}), 502
 
             for item in data["items"]:
                 if len(item.get("parents", [])) > 1:
@@ -217,7 +249,6 @@ def get_commit_data():
                 local_day = authored_at.astimezone(viewer_zone).date()
                 if not previous_window_start <= local_day <= today:
                     continue
-                active_days.add(local_day)
                 if local_day < current_window_start:
                     previous_period_commits += 1
                     continue
@@ -247,16 +278,21 @@ def get_commit_data():
                 commit_day_map[date]["count"] += 1
                 commit_day_map[date]["commits"].append(commit_entry)
 
-            if len(data["items"]) < 100:
+            # When GitHub's cap prevents exact totals, keep the newest page.
+            if data.get("incomplete_results") or data["total_count"] > 1000:
+                break
+            if (page - 1) * 100 + len(data["items"]) == data["total_count"]:
+                complete = True
+                break
+            if len(data["items"]) < 100 or page == 10:
                 break
             page += 1
-            if page > 10:
-                break
     except Exception as e:
         logger.error("Commit fetch failed (%s)", type(e).__name__)
-        return jsonify({"error": "Could not load GitHub commit activity"}), 502
 
-    if previous_period_commits == 0:
+    if not complete:
+        growth_velocity_pct = None
+    elif previous_period_commits == 0:
         growth_velocity_pct = 100.0 if total_commits > 0 else 0.0 #treat as 100% growth
     else:
         growth_velocity_pct = ((total_commits - previous_period_commits) / previous_period_commits) * 100
@@ -288,10 +324,37 @@ def get_commit_data():
             params={"q": search_query},
         )
         search_resp.raise_for_status()
-        merged_prs = search_resp.json().get("total_count", 0)
+        prs = search_resp.json()
+        merged_prs = None if prs.get("incomplete_results") else prs["total_count"]
     except Exception as e:
         logger.error("PR fetch failed (%s)", type(e).__name__)
         merged_prs = None
+
+    try:
+        active_days = contribution_days(username, today)
+    except (requests.RequestException, ValueError) as exc:
+        logger.error("Calendar fetch failed (%s)", type(exc).__name__)
+        if not complete and not commit_days_list:
+            return jsonify({"error": "Could not load GitHub activity"}), 502
+        active_days = None
+
+    return jsonify({
+        "today": today.isoformat(),
+        "contribution_days": sorted(day.isoformat() for day in active_days) if active_days is not None else None,
+        **activity_stats(today, active_days),
+        "days_with_commits": list(commit_day_map),
+        "merged_prs": merged_prs,
+        "total_commits": total_commits if complete else None,
+        "previous_period_commits": previous_period_commits if complete else None,
+        "growth_velocity_pct": round(growth_velocity_pct, 1) if complete else None,
+        "commit_days": commit_days_list,
+    })
+
+
+def activity_stats(today, active_days):
+    if active_days is None:
+        return {"active_days_this_month": None, "streak": None, "max_streak": None,
+                "active_before_window": None}
 
     streak = 0
     max_streak = 0
@@ -307,19 +370,13 @@ def get_commit_data():
         streak = 30
         max_streak = 30
 
-    return jsonify({
-        "today": today.isoformat(),
+    return {
         "active_days_this_month": sum(day >= today.replace(day=1) for day in active_days),
         "streak": streak,
         "max_streak": max_streak,
         "active_before_window": today - timedelta(days=30) in active_days,
-        "days_with_commits": list(commit_day_map),
-        "merged_prs": merged_prs,
-        "total_commits": total_commits,
-        "previous_period_commits": previous_period_commits,
-        "growth_velocity_pct": round(growth_velocity_pct, 1),
-        "commit_days": commit_days_list,
-    })
+    }
+
 
 if __name__ == "__main__":
     app.run(debug=os.getenv("FLASK_DEBUG", "0") == "1")

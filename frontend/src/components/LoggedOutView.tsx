@@ -31,7 +31,7 @@ export default function LoggedOutView({ onStart, onLogin, onViewProfile }: Logge
       <main className="hero">
         <section>
           <h1>Grow a steady<br />coding habit.</h1>
-          <p>Grow your tree with GitHub commits or daily check-ins. Tutorials and practice count too.</p>
+          <p>Grow your tree with GitHub contributions or daily check-ins. Tutorials and practice count too.</p>
           <div className="actions">
             {!loginConfigError && <button className="login" onClick={onLogin}>
               <FaGithub size={22} /> Continue with GitHub
@@ -54,8 +54,8 @@ export default function LoggedOutView({ onStart, onLogin, onViewProfile }: Logge
       <dialog ref={help} aria-labelledby="help-title">
         <button aria-label="Close" onClick={() => help.current?.close()}><FiX /></button>
         <h2 id="help-title">How it works</h2>
-        <p>Start without GitHub or sign in to include commits. Use “I coded today” to log practice and optionally note what you learned. Check-ins stay in this browser.</p>
-        <p>Your tree grows once per active day in the last 30 days. A check-in, a commit, or both count as one day. Merged pull requests only appear in your stats.</p>
+        <p>Start without GitHub or sign in to include GitHub contributions. Use “I coded today” to log practice and optionally note what you learned. Check-ins stay in this browser.</p>
+        <p>Your tree grows once per active day in the last 30 days. A local check-in, a day marked on your public GitHub contribution calendar, or both count as one day.</p>
         <p>Group commits by date or repository, then select a highlighted leaf to see the details.</p>
       </dialog>
     </div>
