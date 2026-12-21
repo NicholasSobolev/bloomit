@@ -60,6 +60,43 @@ class ActivityTests(TestCase):
         self.assertEqual(data["previous_period_commits"], 1)
         self.assertTrue(data["active_before_window"])
 
+    def test_merge_commits_do_not_count_toward_activity(self):
+        def commit(offset, parents, message="Update docs"):
+            return {
+                "parents": [{"sha": sha} for sha in parents],
+                "commit": {
+                    "author": {"date": (self.now - timedelta(days=offset)).isoformat()},
+                    "message": message,
+                },
+                "html_url": "https://example.com/commit",
+            }
+
+        items = [
+            commit(0, ["a", "b"]),
+            commit(0, ["a"], "Merge pull request #42"),
+            commit(1, ["a", "b", "c"]),
+            commit(30, ["a", "b"]),
+            commit(31, []),
+        ]
+        with patch("app.datetime", wraps=datetime) as clock, patch("app.requests.get") as get:
+            clock.now.return_value = self.now
+            get.return_value.json.side_effect = [{"items": items}, {"total_count": 2}]
+            response = app.test_client().get("/commit_activity?username=learner")
+
+        self.assertIn("merge:false", get.call_args_list[0].kwargs["params"]["q"].split())
+        data = response.get_json()
+        self.assertEqual(data["merged_prs"], 2)
+        self.assertEqual(data["total_commits"], 1)
+        self.assertEqual(data["previous_period_commits"], 1)
+        self.assertEqual(data["growth_velocity_pct"], 0)
+        self.assertFalse(data["active_before_window"])
+        self.assertEqual(data["active_days_this_month"], 1)
+        self.assertEqual(data["streak"], 1)
+        self.assertEqual(data["days_with_commits"], ["2026-03-31"])
+        day, = data["commit_days"]
+        self.assertEqual(day["count"], 1)
+        self.assertEqual([c["message"] for c in day["commits"]], ["Merge pull request #42"])
+
     def test_failed_search_never_returns_empty_or_partial_activity(self):
         item = {"commit": {"author": {"date": self.now.isoformat()}, "message": "Practice"},
                 "html_url": "https://example.com/commit"}
