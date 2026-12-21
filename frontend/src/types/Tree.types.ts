@@ -4,6 +4,10 @@ export type CommitSortMode = "date" | "repository";
 
 export interface Activity {
   userId: string;
+  visitProfile?: string;
+  today: string;
+  checkIns: Record<string, string>;
+  highlightedUrl: string | null;
   streak: number;
   activeDays: number;
   commitDays: CommitDay[];
