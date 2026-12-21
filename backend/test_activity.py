@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -10,6 +11,13 @@ from app import app
 class ActivityTests(TestCase):
     # March 31 in UTC, still March 30 in Toronto.
     now = datetime(2026, 3, 31, 2, tzinfo=timezone.utc)
+
+    def calendar(self, offsets, zone="UTC"):
+        today = self.now.astimezone(ZoneInfo(zone)).date()
+        return "".join(
+            f'<td data-level="{4 if i in offsets else 0}" data-date="{today - timedelta(days=i)}"></td>'
+            for i in range(31)
+        )
 
     def activity(self, offsets, zone="America/Toronto"):
         items = [
@@ -24,7 +32,8 @@ class ActivityTests(TestCase):
         ]
         with patch("app.datetime", wraps=datetime) as clock, patch("app.requests.get") as get:
             clock.now.return_value = self.now
-            get.return_value.json.side_effect = [{"items": items}, {"total_count": 0}]
+            get.return_value.json.side_effect = [{"items": items, "total_count": len(items)}, {"total_count": 0}]
+            get.return_value.text = self.calendar(offsets, zone)
             response = app.test_client().get(
                 "/commit_activity", query_string={"username": "learner", "timezone": zone}
             )
@@ -80,7 +89,8 @@ class ActivityTests(TestCase):
         ]
         with patch("app.datetime", wraps=datetime) as clock, patch("app.requests.get") as get:
             clock.now.return_value = self.now
-            get.return_value.json.side_effect = [{"items": items}, {"total_count": 2}]
+            get.return_value.json.side_effect = [{"items": items, "total_count": len(items)}, {"total_count": 2}]
+            get.return_value.text = self.calendar([0])
             response = app.test_client().get("/commit_activity?username=learner")
 
         self.assertIn("merge:false", get.call_args_list[0].kwargs["params"]["q"].split())
@@ -97,22 +107,49 @@ class ActivityTests(TestCase):
         self.assertEqual(day["count"], 1)
         self.assertEqual([c["message"] for c in day["commits"]], ["Merge pull request #42"])
 
-    def test_failed_search_never_returns_empty_or_partial_activity(self):
+    def test_calendar_survives_capped_incomplete_or_failed_search(self):
         item = {"commit": {"author": {"date": self.now.isoformat()}, "message": "Practice"},
                 "html_url": "https://example.com/commit"}
-        page = Mock()
-        page.json.return_value = {"items": [item] * 100}
-        for responses in ([requests.Timeout()], [page, requests.Timeout()]):
-            with self.subTest(page=len(responses)), patch("app.requests.get", side_effect=responses), self.assertLogs("app"):
-                response = app.test_client().get("/commit_activity?username=learner")
-                self.assertEqual(response.status_code, 502)
-                self.assertIn("error", response.get_json())
-                self.assertNotIn("streak", response.get_json())
+        for search, count in [
+            (Mock(json=lambda: {"items": [item] * 100, "total_count": 154892}), 100),
+            (Mock(json=lambda: {"items": [item], "total_count": 1, "incomplete_results": True}), 1),
+            (requests.Timeout(), 0),
+        ]:
+            responses = [search, Mock(json=lambda: {"total_count": 2}), Mock(text=self.calendar(range(1, 31)))]
+            with self.subTest(count=count), patch("app.datetime", wraps=datetime) as clock, patch("app.requests.get", side_effect=responses) as get:
+                clock.now.return_value = self.now
+                client = app.test_client()
+                client.set_cookie("bloomit_github", "fixture")
+                data = client.get("/commit_activity?username=learner").get_json()
+                self.assertEqual(get.call_args_list[0].kwargs["params"]["sort"], "author-date")
+                self.assertNotIn("headers", get.call_args.kwargs)
+                self.assertEqual(data["streak"], 30)
+                self.assertEqual(data["max_streak"], 30)
+                self.assertEqual(len(data["contribution_days"]), 30)
+                self.assertNotIn(data["today"], data["contribution_days"])
+                self.assertIsNone(data["total_commits"])
+                self.assertIsNone(data["growth_velocity_pct"])
+                self.assertEqual(sum(d["count"] for d in data["commit_days"]), count)
+
+    def test_missing_calendar_cell_is_unknown(self):
+        with patch("app.requests.get") as get, self.assertLogs("app"):
+            get.return_value.json.side_effect = [{"items": [], "total_count": 0}, {"total_count": 0}]
+            get.return_value.text = '<td data-date="2026-03-31" data-level="0"></td>'
+            data = app.test_client().get("/commit_activity?username=learner").get_json()
+        self.assertIsNone(data["contribution_days"])
+        self.assertIsNone(data["streak"])
+        self.assertEqual(data["total_commits"], 0)
+
+    def test_all_sources_failed(self):
+        with patch("app.requests.get", side_effect=requests.Timeout()), self.assertLogs("app"):
+            response = app.test_client().get("/commit_activity?username=learner")
+        self.assertEqual(response.status_code, 502)
 
     def test_merged_pr_window_starts_at_local_midnight_before_dst(self):
         with patch("app.datetime", wraps=datetime) as clock, patch("app.requests.get") as get:
             clock.now.return_value = self.now
-            get.return_value.json.side_effect = [{"items": []}, {"total_count": 3}]
+            get.return_value.json.side_effect = [{"items": [], "total_count": 0}, {"total_count": 3}]
+            get.return_value.text = self.calendar([], "America/Toronto")
             response = app.test_client().get("/commit_activity?username=learner&timezone=America/Toronto")
         self.assertEqual(response.get_json()["merged_prs"], 3)
-        self.assertIn("merged:>=2026-03-01T05:00:00Z", get.call_args.kwargs["params"]["q"])
+        self.assertIn("merged:>=2026-03-01T05:00:00Z", get.call_args_list[1].kwargs["params"]["q"])

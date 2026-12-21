@@ -17,10 +17,10 @@ export interface CommitDay {
 interface CommitData {
   today: string;
   commit_days: CommitDay[];
-  active_before_window: boolean;
+  contribution_days: string[] | null;
   merged_prs: number | null;
-  total_commits: number;
-  growth_velocity_pct: number;
+  total_commits: number | null;
+  growth_velocity_pct: number | null;
 }
 
 function localDate() {

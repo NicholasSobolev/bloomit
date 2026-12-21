@@ -6,10 +6,11 @@ import CommitDetailsModal from "./CommitDetailsModal";
 
 interface ActivityListProps {
   commitDays: CommitDay[];
+  partial: boolean;
   onHighlight: (url: string | null) => void;
 }
 
-export default function ActivityList({ commitDays, onHighlight }: ActivityListProps) {
+export default function ActivityList({ commitDays, partial, onHighlight }: ActivityListProps) {
   const [view, setView] = useState<"Commits" | "Repositories">("Commits");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<CommitDay | null>(null);
@@ -76,7 +77,8 @@ export default function ActivityList({ commitDays, onHighlight }: ActivityListPr
         if (next instanceof HTMLElement) next.focus();
         else if (event.key === "ArrowUp") input.current?.focus();
       }}>
-        {empty && <p>{term ? "No matches. Try a shorter search." : "No commits in the last 30 days. New commits will appear here."}</p>}
+        {partial && <p>{commitDays.length ? "Showing partial GitHub commit results." : "GitHub commit details unavailable."}</p>}
+        {empty && (!partial || term) && <p>{term ? "No matches. Try a shorter search." : "No commits in the last 30 days. New commits will appear here."}</p>}
         {isCommits ? commits.map(commit => (
           <a
             onMouseEnter={() => onHighlight(commit.url)}
