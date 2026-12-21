@@ -192,7 +192,7 @@ def get_commit_data():
     previous_period_commits = 0
     # Include a boundary day before filtering by the viewer's calendar.
     since = previous_window_start - timedelta(days=1)
-    search_query_commit = f"author:{username} author-date:>={since}"
+    search_query_commit = f"author:{username} author-date:>={since} merge:false"
 
     try:
         page = 1
@@ -210,6 +210,8 @@ def get_commit_data():
                 return jsonify({"error": "GitHub returned incomplete commit activity"}), 502
 
             for item in data["items"]:
+                if len(item.get("parents", [])) > 1:
+                    continue
                 timestamp = item["commit"]["author"]["date"]
                 authored_at = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
                 local_day = authored_at.astimezone(viewer_zone).date()
