@@ -4,7 +4,12 @@ import type { CommitDay } from "../../hooks/useCommitData";
 import { buildDisplayCommitGroups, getSelectedCommitDetails } from "../../utils/commitUtils";
 import CommitDetailsModal from "./CommitDetailsModal";
 
-export default function ActivityList({ commitDays }: { commitDays: CommitDay[] }) {
+interface ActivityListProps {
+  commitDays: CommitDay[];
+  onHighlight: (url: string | null) => void;
+}
+
+export default function ActivityList({ commitDays, onHighlight }: ActivityListProps) {
   const [view, setView] = useState<"Commits" | "Repositories">("Commits");
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<CommitDay | null>(null);
@@ -31,6 +36,7 @@ export default function ActivityList({ commitDays }: { commitDays: CommitDay[] }
       <div className="views">
         {(["Commits", "Repositories"] as const).map(label => (
           <button key={label} aria-pressed={view === label} onClick={() => {
+            onHighlight(null);
             setView(label);
             setQuery("");
             list.current?.scrollTo(0, 0);
@@ -47,7 +53,7 @@ export default function ActivityList({ commitDays }: { commitDays: CommitDay[] }
           placeholder={isCommits ? "Search commits, dates or repos" : "Search repositories"}
           aria-label={`Search ${view.toLowerCase()}`}
           value={query}
-          onChange={event => { setQuery(event.target.value); list.current?.scrollTo(0, 0); }}
+          onChange={event => { onHighlight(null); setQuery(event.target.value); list.current?.scrollTo(0, 0); }}
           onKeyDown={event => {
             if (event.key === "Escape") setQuery("");
             if (event.key === "Enter") list.current?.querySelector<HTMLElement>("a,button")?.click();
@@ -72,7 +78,12 @@ export default function ActivityList({ commitDays }: { commitDays: CommitDay[] }
       }}>
         {empty && <p>{term ? "No matches. Try a shorter search." : "No commits in the last 30 days. New commits will appear here."}</p>}
         {isCommits ? commits.map(commit => (
-          <a key={commit.url} href={commit.url} target="_blank" rel="noreferrer" title={commit.message}>
+          <a
+            onMouseEnter={() => onHighlight(commit.url)}
+            onMouseLeave={event => onHighlight(event.currentTarget.matches(":focus-visible") ? commit.url : null)}
+            onFocus={() => onHighlight(commit.url)}
+            onBlur={() => onHighlight(null)}
+            key={commit.url} href={commit.url} target="_blank" rel="noreferrer" title={commit.message}>
             <span><strong>{commit.message}</strong><small title={commit.repository}>{commit.repository}</small></span>
             <time dateTime={commit.date}>{new Date(commit.date).toLocaleDateString(undefined, {
               month: "short", day: "numeric", timeZone: "UTC",

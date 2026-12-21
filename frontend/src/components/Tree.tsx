@@ -1,22 +1,33 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import p5 from "p5";
 import { Box } from "@chakra-ui/react";
+import { dateBefore } from "../utils/activity";
 import type { CommitDay } from "../hooks/useCommitData";
 import CommitDetailsModal from "./tree/CommitDetailsModal";
 import SortModeToggle from "./tree/SortModeToggle";
 import { buildDisplayCommitGroups, getSelectedCommitDetails, sortCommitGroupsForSketch } from "../utils/commitUtils";
-import { drawLeaf, treeGeometry, generateSkeleton, hashString, mulberry32 } from "../utils/sketchUtils";
+import { drawLeaf, treeGeometry, generateSkeleton, hashString, mulberry32, recordVisit } from "../utils/sketchUtils";
 import type { Activity, Bounds, LeafHit } from "../types/Tree.types.ts";
 
 export default function Tree({
   userId,
+  visitProfile,
+  checkIns,
+  today,
+  highlightedUrl,
   streak,
   activeDays,
   commitDays,
   onLoad,
 }: Activity) {
   const sketchRef = useRef<HTMLDivElement | null>(null);
-  const loadedRef = useRef(false);
+  const fit = useRef<() => void>(null);
+  const highlight = useRef<(url: string | null) => void>(null);
+  const currentUrl = useRef<string | null>(null);
+  useEffect(() => {
+    currentUrl.current = highlightedUrl;
+    highlight.current?.(highlightedUrl);
+  }, [highlightedUrl]);
   const [selectedCommitDay, setSelectedCommitDay] = useState<CommitDay | null>(null);
   const [commitSortMode, setCommitSortMode] = useState<"date" | "repository">("date");
 
@@ -35,6 +46,7 @@ export default function Tree({
     let p5Instance: p5 | null = null;
     let resumeTimer: ReturnType<typeof setTimeout> | null = null;
 
+    const events = new AbortController();
     let observer: ResizeObserver | undefined;
     const sketch = (p: p5) => {
       const baseLen = p.map(activeDays, 0, 30, 42, 220, true);
@@ -50,14 +62,6 @@ export default function Tree({
       const MINI_H = 120;
       const MINI_PAD = 12;
       const MINI_INNER_PAD = 6;
-      const ZOOM_BTN_W = 28;
-      const ZOOM_BTN_H = 24;
-      const ZOOM_BTN_GAP = 6;
-      const ZOOM_BTN_OFFSET = 8;
-      const RESET_BTN_W = 56;
-      const SCROLLER_W = 16;
-      const SCROLLER_GAP = 8;
-      const SCROLLER_HANDLE_H = 16;
       let minZoom = 1;
       const MAX_ZOOM = 5;
       const LEAF_HOVER_RADIUS = 20;
@@ -71,14 +75,22 @@ export default function Tree({
       const UI_TEXT_MUTED = "#b4cec9";
 
       const camera = { x: 0, y: 0, zoom: 1 };
-      let isDragging = false;
-      let isScrollerDragging = false;
-      let dragStart = { x: 0, y: 0 };
-      let cameraAtDrag = { x: 0, y: 0 };
+      const pointer = { x: 0, y: 0 };
+      let linkedLeaf: LeafHit | undefined;
+      const growing = new Set<number>();
+      let growthStart = 0;
 
       let manualHover: LeafHit | null = null;
 
       const { branches, leaves } = treeGeometry(skeleton, baseLen, activeDays);
+      // Young trees can have more repositories than branch tips. Fan out
+      // additional leaves at the tips so every group remains selectable.
+      const tips = leaves.slice();
+      for (let i = 0; tips.length && leaves.length < sortedDays.length; i++) {
+        const tip = tips[i % tips.length];
+        const n = Math.floor(i / tips.length) + 1;
+        leaves.push({ ...tip, angle: tip.angle + (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 35 });
+      }
       let commitLeafIndices: number[] = [];
       let commitLeafHits: LeafHit[] = [];
       let tooltipCtaHitbox: { x: number; y: number; w: number; h: number; commit: CommitDay } | null = null;
@@ -126,58 +138,17 @@ export default function Tree({
         camera.zoom = newZoom;
       };
 
-      const applyZoomAtScreenPoint = (zoomFactor: number, screenX: number, screenY: number) => {
-        setZoomAtScreenPoint(camera.zoom * zoomFactor, screenX, screenY);
-      };
+      const showMinimap = () => camera.zoom > minZoom && p.width >= 600;
 
       const minimapRect = () => {
         const x = p.width - MINI_W - MINI_PAD;
-        const y = p.width < 600 ? p.height : p.height - MINI_H - MINI_PAD;
+        const y = p.height - MINI_H - MINI_PAD;
         return { x, y, w: MINI_W, h: MINI_H };
       };
 
       const overMinimap = () => {
         const { x, y, w, h } = minimapRect();
-        return p.width >= 600 && p.mouseX >= x && p.mouseX < x + w && p.mouseY >= y && p.mouseY < y + h;
-      };
-
-      const zoomButtonsRect = () => {
-        const mini = minimapRect();
-        const y = mini.y - ZOOM_BTN_H - ZOOM_BTN_OFFSET;
-        const minusX = mini.x + mini.w - ZOOM_BTN_W;
-        const plusX = minusX - ZOOM_BTN_W - ZOOM_BTN_GAP;
-        const resetX = plusX - RESET_BTN_W - ZOOM_BTN_GAP;
-        return {
-          reset: { x: resetX, y, w: RESET_BTN_W, h: ZOOM_BTN_H },
-          plus: { x: plusX, y, w: ZOOM_BTN_W, h: ZOOM_BTN_H },
-          minus: { x: minusX, y, w: ZOOM_BTN_W, h: ZOOM_BTN_H },
-        };
-      };
-
-      const zoomScrollerRect = () => {
-        const mini = minimapRect();
-        return {
-          x: mini.x - SCROLLER_W - SCROLLER_GAP,
-          y: mini.y,
-          w: SCROLLER_W,
-          h: MINI_H,
-        };
-      };
-
-      const zoomToScrollerRatio = () => (camera.zoom - minZoom) / (MAX_ZOOM - minZoom);
-
-      const scrollerHandleY = (scroller: { y: number; h: number }) => {
-        const travel = Math.max(1, scroller.h - SCROLLER_HANDLE_H);
-        const ratio = p.constrain(zoomToScrollerRatio(), 0, 1);
-        return scroller.y + (1 - ratio) * travel;
-      };
-
-      const setZoomFromScroller = (screenY: number) => {
-        const scroller = zoomScrollerRect();
-        const clampedY = p.constrain(screenY, scroller.y, scroller.y + scroller.h);
-        const ratio = 1 - (clampedY - scroller.y) / scroller.h;
-        const targetZoom = p.lerp(minZoom, MAX_ZOOM, ratio);
-        setZoomAtScreenPoint(targetZoom, p.width / 2, p.height / 2);
+        return showMinimap() && pointer.x >= x && pointer.x < x + w && pointer.y >= y && pointer.y < y + h;
       };
 
       const computeBounds = (): Bounds => {
@@ -241,6 +212,41 @@ export default function Tree({
         }
       };
 
+      const drawLeafAtIndex = (i: number, target: p5.Graphics | p5, scale = 1) => {
+        const leaf = leaves[i];
+        const commitIdx = commitLeafIndices[i] ?? -1;
+        const isCommitLeaf = commitIdx !== -1;
+
+        target.push();
+        target.translate(leaf.x, leaf.y);
+        target.scale(scale);
+
+        if (isCommitLeaf) {
+          target.noStroke();
+          target.fill(leafR, leafG + 40, 80, 35);
+          target.circle(0, 0, 30);
+        }
+
+        const light = Math.sin(leaf.angle + i) * 24;
+        drawLeaf(
+          target,
+          leaf.angle,
+          isCommitLeaf ? 1.2 : 0.85,
+          isCommitLeaf ? 204 : leafR + light,
+          isCommitLeaf ? 255 : leafG + light,
+          isCommitLeaf ? 118 : 43 + light / 2,
+          isCommitLeaf ? 235 : 145,
+        );
+
+        if (isCommitLeaf) {
+          target.noStroke();
+          target.fill(160, 240, 120, 200);
+          target.circle(0, 0, 5);
+        }
+
+        target.pop();
+      };
+
       const drawTreeBuffer = () => {
         const width = Math.max(2, Math.ceil(treeBounds.maxX - treeBounds.minX));
         const height = Math.max(2, Math.ceil(treeBounds.maxY - treeBounds.minY));
@@ -262,48 +268,14 @@ export default function Tree({
           treeBuffer.ellipse(0, -26, 10, 16);
         }
 
-        const drawLeafAtIndex = (i: number, treeBuffer: p5.Graphics) => {
-          const leaf = leaves[i];
-          const commitIdx = commitLeafIndices[i] ?? -1;
-          const isCommitLeaf = commitIdx !== -1;
-
-          treeBuffer.push();
-          treeBuffer.translate(leaf.x, leaf.y);
-
-          if (isCommitLeaf) {
-            treeBuffer.noStroke();
-            treeBuffer.fill(leafR, leafG + 40, 80, 35);
-            treeBuffer.circle(0, 0, 30);
-          }
-
-          const light = Math.sin(leaf.angle + i) * 24;
-          drawLeaf(
-            treeBuffer,
-            leaf.angle,
-            isCommitLeaf ? 1.2 : 0.85,
-            isCommitLeaf ? 204 : leafR + light,
-            isCommitLeaf ? 255 : leafG + light,
-            isCommitLeaf ? 118 : 43 + light / 2,
-            isCommitLeaf ? 235 : 145,
-          );
-
-          if (isCommitLeaf) {
-            treeBuffer.noStroke();
-            treeBuffer.fill(160, 240, 120, 200);
-            treeBuffer.circle(0, 0, 5);
-          }
-
-          treeBuffer.pop();
-        };
-
         for (let i = 0; i < leaves.length; i++) {
           if ((commitLeafIndices[i] ?? -1) !== -1) continue;
-          drawLeafAtIndex(i, treeBuffer);
+          if (!growing.has(i)) drawLeafAtIndex(i, treeBuffer);
         }
 
         for (let i = 0; i < leaves.length; i++) {
           if ((commitLeafIndices[i] ?? -1) === -1) continue;
-          drawLeafAtIndex(i, treeBuffer);
+          if (!growing.has(i)) drawLeafAtIndex(i, treeBuffer);
         }
 
         treeBuffer.pop();
@@ -355,6 +327,20 @@ export default function Tree({
         treeBounds = computeBounds();
         resetView();
         buildCommitAssignment();
+        if (visitProfile) {
+          const dates = new Set(commitDays.map(day => day.date));
+          const firstDay = dateBefore(today, 29);
+          const extraDates = Object.keys(checkIns).filter(date =>
+            date >= firstDay && date <= today && !dates.has(date));
+          const added = recordVisit(visitProfile, [...dates, ...extraDates]);
+          if (commitSortMode === "date" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            let extra = 0;
+            commitLeafIndices.forEach((group, index) => {
+              const date = group < 0 ? extraDates[extra++] : sortedDays[group].date;
+              if (added.includes(date)) growing.add(index);
+            });
+          }
+        }
         drawTreeBuffer();
         buildMinimapBuffer();
       };
@@ -362,7 +348,8 @@ export default function Tree({
       const drawActiveLeafOverlay = (leaf: LeafHit) => {
         p.push();
         p.translate(leaf.x, leaf.y);
-        p.noStroke();
+        p.stroke("#f4ffbd");
+        p.strokeWeight(2 / camera.zoom);
         p.fill(leafR, leafG + 40, 80, 85);
         p.circle(0, 0, 34);
         drawLeaf(p, leaf.angle, 1.5, 180, 255, 120, 255);
@@ -471,10 +458,10 @@ export default function Tree({
         const ctaTextW = p.textWidth(ctaLine);
         const ctaX = tx + pad;
         const ctaHoveredNow =
-          p.mouseX >= ctaX &&
-          p.mouseX <= ctaX + ctaTextW &&
-          p.mouseY >= ctaY &&
-          p.mouseY <= ctaY + ctaLineH;
+          pointer.x >= ctaX &&
+          pointer.x <= ctaX + ctaTextW &&
+          pointer.y >= ctaY &&
+          pointer.y <= ctaY + ctaLineH;
         p.fill(ctaHoveredNow ? UI_TEXT : UI_ACCENT);
         p.text(ctaLine, ctaX, ctaY);
 
@@ -531,76 +518,27 @@ export default function Tree({
         if (right > left && bottom > top) p.rect(left, top, right - left, bottom - top, 2);
       };
 
-      const drawZoomControls = () => {
-        const buttons = zoomButtonsRect();
-        const scroller = zoomScrollerRect();
-        const drawButton = (x: number, y: number, w: number, h: number, label: string) => {
-          p.noStroke();
-          p.fill(UI_BG);
-          p.rect(x, y, w, h, 4);
-          p.noFill();
-          p.stroke(UI_BORDER);
-          p.strokeWeight(1);
-          p.rect(x, y, w, h, 4);
-          p.noStroke();
-          p.fill(UI_TEXT);
-          p.textSize(label.length > 1 ? 11 : 15);
-          p.textAlign(p.CENTER, p.CENTER);
-          p.text(label, x + w / 2, y + h / 2 + 0.5);
-        };
-
-        drawButton(buttons.reset.x, buttons.reset.y, buttons.reset.w, buttons.reset.h, "reset");
-        drawButton(buttons.plus.x, buttons.plus.y, buttons.plus.w, buttons.plus.h, "+");
-        drawButton(buttons.minus.x, buttons.minus.y, buttons.minus.w, buttons.minus.h, "-");
-
-        p.noStroke();
-        p.fill(UI_BG);
-        p.rect(scroller.x, scroller.y, scroller.w, scroller.h, 6);
-
-        p.noFill();
-        p.stroke(UI_BORDER);
+      const drawSky = () => {
+        const hour = new Date().getHours();
+        const color = hour < 6 || hour >= 20 ? "#455994" : hour < 9 || hour >= 17 ? "#e69a65" : "#74baca";
+        const ctx = p.drawingContext;
+        if (!(ctx instanceof CanvasRenderingContext2D)) return;
+        const ground = worldToScreen(0, 0).y;
+        const sky = ctx.createLinearGradient(0, 0, 0, Math.max(1, ground));
+        sky.addColorStop(0, color + "24");
+        sky.addColorStop(1, color + "00");
+        ctx.save();
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, p.width, p.height);
+        ctx.restore();
+        p.stroke("rgba(137, 131, 116, 0.5)");
         p.strokeWeight(1);
-        p.rect(scroller.x, scroller.y, scroller.w, scroller.h, 6);
-
-        const handleY = scrollerHandleY(scroller);
-        p.noStroke();
-        p.fill(UI_ACCENT);
-        p.rect(scroller.x + 2, handleY, scroller.w - 4, SCROLLER_HANDLE_H, 4);
-      };
-
-      const drawBackgroundGrid = () => {
-        const vis = viewportWorldRect();
-        const minPxGap = 26;
-        const maxPxGap = 82;
-        let step = 20;
-
-        while (step * camera.zoom < minPxGap) step *= 2;
-        while (step * camera.zoom > maxPxGap && step > 2.5) step /= 2;
-
-        const majorEvery = 5;
-        const majorStep = step * majorEvery;
-        const startX = Math.floor(vis.left / step) * step;
-        const endX = Math.ceil(vis.right / step) * step;
-        const startY = Math.floor(vis.top / step) * step;
-        const endY = Math.ceil(vis.bottom / step) * step;
-
-        p.strokeWeight(1 / camera.zoom);
-
-        for (let x = startX; x <= endX; x += step) {
-          const isMajor = Math.abs(x % majorStep) < 0.0001;
-          p.stroke(isMajor ? "rgba(137, 131, 116, 0.17)" : "rgba(137, 131, 116, 0.085)");
-          p.line(x, startY, x, endY);
-        }
-
-        for (let y = startY; y <= endY; y += step) {
-          const isMajor = Math.abs(y % majorStep) < 0.0001;
-          p.stroke(isMajor ? "rgba(137, 131, 116, 0.17)" : "rgba(137, 131, 116, 0.085)");
-          p.line(startX, y, endX, y);
-        }
+        p.line(0, ground, p.width, ground);
       };
 
       const drawScene = () => {
         p.clear();
+        drawSky();
         tooltipCtaHitbox = null;
         tooltipCtaHovered = false;
 
@@ -609,23 +547,33 @@ export default function Tree({
         p.scale(camera.zoom);
         p.translate(0, p.height / 2);
 
-        drawBackgroundGrid();
-
         if (treeBuffer) {
           p.image(treeBuffer, treeBounds.minX, treeBounds.minY);
         }
 
+        if (growing.size && treeBuffer) {
+          const progress = Math.min(1, (performance.now() - growthStart) / 750);
+          for (const index of growing) drawLeafAtIndex(index, p, 1 - (1 - progress) ** 3);
+          if (progress === 1) {
+            treeBuffer.push();
+            treeBuffer.translate(-treeBounds.minX, -treeBounds.minY);
+            for (const index of growing) drawLeafAtIndex(index, treeBuffer);
+            treeBuffer.pop();
+            growing.clear();
+            p.noLoop();
+          }
+        }
+        if (linkedLeaf) drawActiveLeafOverlay(linkedLeaf);
         if (manualHover) drawActiveLeafOverlay(manualHover);
         p.pop();
 
         if (manualHover) drawTooltip(manualHover);
-        if (p.width >= 600) drawMinimap();
-        drawZoomControls();
+        if (showMinimap()) drawMinimap();
       };
 
       p.setup = () => {
-        if (!sketchRef.current) return;
-        p.createCanvas(sketchRef.current.offsetWidth, sketchRef.current.offsetHeight);
+        if (!sketchRef.current || events.signal.aborted) return;
+        const renderer = p.createCanvas(sketchRef.current.offsetWidth, sketchRef.current.offsetHeight);
         observer = new ResizeObserver(([entry]) => {
           const { width, height } = entry.contentRect;
           if (!width || !height || (p.width === Math.floor(width) && p.height === Math.floor(height))) return;
@@ -637,113 +585,24 @@ export default function Tree({
         p.angleMode(p.DEGREES);
         rebuildCaches();
 
-        if (!loadedRef.current && onLoad) {
-          loadedRef.current = true;
-          onLoad();
-        }
-
-        p.noLoop();
-        requestRedraw();
-
-      };
-
-      p.draw = () => {
-        drawScene();
-      };
-
-      p.mouseWheel = (event: WheelEvent) => {
-        if (event.target !== sketchRef.current?.querySelector("canvas")) return;
-        applyZoomAtScreenPoint(event.deltaY < 0 ? 1.1 : 0.9, event.offsetX, event.offsetY);
-        requestRedraw();
-        return false;
-      };
-
-      p.mousePressed = () => {
-        if (p.mouseX < 0 || p.mouseX > p.width || p.mouseY < 0 || p.mouseY >= p.height) return;
-        if (overMinimap()) {
-          const mini = minimapRect();
-          const wx = (p.mouseX - mini.x - miniOffsetX) / miniScale;
-          const wy = (p.mouseY - mini.y - miniOffsetY) / miniScale;
-          camera.x = -wx * camera.zoom;
-          camera.y = -(wy + p.height / 2) * camera.zoom;
+        bindPointers(renderer.elt);
+        fit.current = () => {
           manualHover = null;
+          resetView();
           requestRedraw();
-          return;
-        }
-        if (
-          tooltipCtaHitbox &&
-          p.mouseX >= tooltipCtaHitbox.x &&
-          p.mouseX <= tooltipCtaHitbox.x + tooltipCtaHitbox.w &&
-          p.mouseY >= tooltipCtaHitbox.y &&
-          p.mouseY <= tooltipCtaHitbox.y + tooltipCtaHitbox.h
-        ) {
-          openCommitDetailsWindow(tooltipCtaHitbox.commit);
+        };
+        highlight.current = url => {
+          linkedLeaf = url ? commitLeafHits.find(({ commit }) =>
+            commit.url === url || commit.commits?.some(entry => entry.url === url)) : undefined;
           requestRedraw();
-          return;
-        }
-
-        const buttons = zoomButtonsRect();
-        const scroller = zoomScrollerRect();
-        const insideReset =
-          p.mouseX > buttons.reset.x &&
-          p.mouseX < buttons.reset.x + buttons.reset.w &&
-          p.mouseY > buttons.reset.y &&
-          p.mouseY < buttons.reset.y + buttons.reset.h;
-        const insidePlus =
-          p.mouseX > buttons.plus.x &&
-          p.mouseX < buttons.plus.x + buttons.plus.w &&
-          p.mouseY > buttons.plus.y &&
-          p.mouseY < buttons.plus.y + buttons.plus.h;
-        const insideMinus =
-          p.mouseX > buttons.minus.x &&
-          p.mouseX < buttons.minus.x + buttons.minus.w &&
-          p.mouseY > buttons.minus.y &&
-          p.mouseY < buttons.minus.y + buttons.minus.h;
-
-        if (insideReset || insidePlus || insideMinus) {
-          if (insideReset) {
-            resetView();
-          } else {
-            applyZoomAtScreenPoint(insidePlus ? 1.1 : 0.9, p.width / 2, p.height / 2);
-          }
-          requestRedraw();
-          return;
-        }
-
-        if (
-          p.mouseX > scroller.x &&
-          p.mouseX < scroller.x + scroller.w &&
-          p.mouseY > scroller.y &&
-          p.mouseY < scroller.y + scroller.h
-        ) {
-          isScrollerDragging = true;
-          setZoomFromScroller(p.mouseY);
-          requestRedraw();
-          return;
-        }
-
-        isDragging = true;
-        dragStart = { x: p.mouseX, y: p.mouseY };
-        cameraAtDrag = { x: camera.x, y: camera.y };
+        };
+        highlight.current(currentUrl.current);
+        growthStart = performance.now();
+        if (!growing.size) p.noLoop();
+        onLoad?.();
       };
 
-      p.mouseReleased = () => {
-        isDragging = false;
-        isScrollerDragging = false;
-      };
-
-      p.mouseDragged = () => {
-        if (isScrollerDragging) {
-          setZoomFromScroller(p.mouseY);
-          requestRedraw();
-          return;
-        }
-
-        if (!isDragging) return;
-        camera.x = cameraAtDrag.x + (p.mouseX - dragStart.x);
-        camera.y = cameraAtDrag.y + (p.mouseY - dragStart.y);
-        requestRedraw();
-      };
+      p.draw = drawScene;
 
       // Measure distance to the leaf's midrib, including the tip when zoomed in.
       const leafAtPointer = (radius: number) => {
@@ -752,9 +611,9 @@ export default function Tree({
           const base = worldToScreen(hit.x, hit.y);
           const dx = p.sin(hit.angle);
           const dy = -p.cos(hit.angle);
-          const along = (p.mouseX - base.x) * dx + (p.mouseY - base.y) * dy;
+          const along = (pointer.x - base.x) * dx + (pointer.y - base.y) * dy;
           const offset = p.constrain(along, 0, 36 * camera.zoom);
-          const distance = p.dist(p.mouseX, p.mouseY, base.x + dx * offset, base.y + dy * offset);
+          const distance = p.dist(pointer.x, pointer.y, base.x + dx * offset, base.y + dy * offset);
           if (distance < radius) {
             radius = distance;
             closest = hit;
@@ -763,7 +622,7 @@ export default function Tree({
         return closest;
       };
 
-      p.mouseMoved = () => {
+      const hover = () => {
         if (overMinimap()) {
           p.cursor(p.HAND);
           if (manualHover) {
@@ -774,17 +633,14 @@ export default function Tree({
         }
         const found = leafAtPointer(LEAF_HOVER_RADIUS);
 
-        const changed =
-          (manualHover === null && found !== null) ||
-          (manualHover !== null && found === null) ||
-          (manualHover !== null && found !== null && manualHover.commit.date !== found.commit.date);
+        const changed = manualHover !== found;
 
         const ctaHoveredNow =
           !!tooltipCtaHitbox &&
-          p.mouseX >= tooltipCtaHitbox.x &&
-          p.mouseX <= tooltipCtaHitbox.x + tooltipCtaHitbox.w &&
-          p.mouseY >= tooltipCtaHitbox.y &&
-          p.mouseY <= tooltipCtaHitbox.y + tooltipCtaHitbox.h;
+          pointer.x >= tooltipCtaHitbox.x &&
+          pointer.x <= tooltipCtaHitbox.x + tooltipCtaHitbox.w &&
+          pointer.y >= tooltipCtaHitbox.y &&
+          pointer.y <= tooltipCtaHitbox.y + tooltipCtaHitbox.h;
         const ctaHoverChanged = ctaHoveredNow !== tooltipCtaHovered;
         tooltipCtaHovered = ctaHoveredNow;
 
@@ -811,25 +667,101 @@ export default function Tree({
         }
       };
 
-      p.mouseClicked = () => {
-        if (overMinimap()) return;
-        const hit = leafAtPointer(LEAF_CLICK_RADIUS);
-        if (hit) openCommitDetailsWindow(hit.commit);
+      const bindPointers = (canvas: HTMLCanvasElement) => {
+        const { signal } = events;
+        const points = new Map<number, { x: number; y: number }>();
+        let start = { x: 0, y: 0 };
+        let moved = false;
+        const locate = (event: PointerEvent) => {
+          pointer.x = event.offsetX;
+          pointer.y = event.offsetY;
+        };
+        canvas.addEventListener("wheel", event => {
+          event.preventDefault();
+          manualHover = null;
+          setZoomAtScreenPoint(camera.zoom * (event.deltaY < 0 ? 1.1 : 0.9), event.offsetX, event.offsetY);
+          requestRedraw();
+        }, { passive: false, signal });
+        canvas.addEventListener("pointerdown", event => {
+          if (event.button !== 0) return;
+          locate(event);
+          canvas.setPointerCapture(event.pointerId);
+          points.set(event.pointerId, { ...pointer });
+          start = { ...pointer };
+          moved = points.size > 1;
+        }, { signal });
+        canvas.addEventListener("pointermove", event => {
+          locate(event);
+          const last = points.get(event.pointerId);
+          if (!last) {
+            if (event.pointerType === "mouse") hover();
+            return;
+          }
+          if (!moved && Math.hypot(pointer.x - start.x, pointer.y - start.y) < 5) return;
+          moved = true;
+          manualHover = null;
+          const other = [...points.values()].find(point => point !== last);
+          if (other) {
+            const before = Math.hypot(last.x - other.x, last.y - other.y);
+            const after = Math.hypot(pointer.x - other.x, pointer.y - other.y);
+            if (before) setZoomAtScreenPoint(camera.zoom * after / before, other.x, other.y);
+          } else {
+            camera.x += pointer.x - last.x;
+            camera.y += pointer.y - last.y;
+          }
+          points.set(event.pointerId, { ...pointer });
+          requestRedraw();
+        }, { signal });
+        canvas.addEventListener("pointerup", event => {
+          if (!points.delete(event.pointerId) || moved) return;
+          locate(event);
+          if (overMinimap()) {
+            const mini = minimapRect();
+            camera.x = -(pointer.x - mini.x - miniOffsetX) / miniScale * camera.zoom;
+            camera.y = -((pointer.y - mini.y - miniOffsetY) / miniScale + p.height / 2) * camera.zoom;
+            manualHover = null;
+            requestRedraw();
+            return;
+          }
+          const box = tooltipCtaHitbox;
+          if (box && pointer.x >= box.x && pointer.x <= box.x + box.w &&
+              pointer.y >= box.y && pointer.y <= box.y + box.h) {
+            openCommitDetailsWindow(box.commit);
+            return;
+          }
+          const hit = leafAtPointer(LEAF_CLICK_RADIUS);
+          if (hit) openCommitDetailsWindow(hit.commit);
+        }, { signal });
+        canvas.addEventListener("lostpointercapture", event => points.delete(event.pointerId), { signal });
+        canvas.addEventListener("pointerleave", () => {
+          if (!manualHover) return;
+          manualHover = null;
+          requestRedraw();
+        }, { signal });
       };
     };
 
-    if (sketchRef.current) {
-      p5Instance = new p5(sketch, sketchRef.current);
-    }
+    // Skip the discarded Strict Mode mount before p5 starts its async setup.
+    queueMicrotask(() => {
+      if (!events.signal.aborted && sketchRef.current) {
+        p5Instance = new p5(sketch, sketchRef.current);
+      }
+    });
 
     return () => {
       observer?.disconnect();
       p5Instance?.remove();
       p5Instance = null;
-      loadedRef.current = false;
+      events.abort();
+      fit.current = null;
+      highlight.current = null;
       if (resumeTimer) clearTimeout(resumeTimer);
     };
   }, [
+    checkIns,
+    today,
+    visitProfile,
+    commitDays,
     skeleton,
     streak,
     activeDays,
@@ -852,6 +784,8 @@ export default function Tree({
         left={0}
         overflow="hidden"
       />
+
+      <button className="fit" onClick={() => fit.current?.()}>Show full tree</button>
 
       {commitDays.length > 0 && <SortModeToggle
         commitSortMode={commitSortMode}

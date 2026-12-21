@@ -43,6 +43,7 @@ export default function LoggedInView({
 }: LoggedInViewProps) {
   const { today, data, isLoading, failed, retry } = useCommitData(username);
   const commitDays = data?.commit_days ?? noCommits;
+  const [highlightedUrl, setHighlightedUrl] = useState<string | null>(null);
   const [treeLoaded, setTreeLoaded] = useState(false);
   const onTreeLoad = useCallback(() => setTreeLoaded(true), []);
   const storageKey = username ? `bloomit:check-ins:github:${username.toLowerCase()}` : "bloomit:check-ins:guest";
@@ -177,7 +178,7 @@ export default function LoggedInView({
                 {data && <StatsCard value={`${data.growth_velocity_pct > 0 ? "+" : ""}${data.growth_velocity_pct.toFixed(1)}%`} label="vs prior 30 days" />}
               </dl>
             </details>
-            {username && <ActivityList commitDays={commitDays} />}
+            {username && <ActivityList commitDays={commitDays} onHighlight={setHighlightedUrl} />}
           </div>
           {!collapsed && (
             <div className="resize-handle" role="separator" aria-label="Resize sidebar"
@@ -202,12 +203,19 @@ export default function LoggedInView({
         </aside>
         <section className="canvas" aria-label="Activity tree">
           <Tree
+            highlightedUrl={compact ? null : highlightedUrl}
+            visitProfile={failed || isLoading ? undefined : username ? `github:${username.toLowerCase()}` : "guest"}
+            today={today}
+            checkIns={checkIns}
             userId={username || "guest"}
             streak={streak}
             activeDays={activeDays}
             commitDays={commitDays}
             onLoad={onTreeLoad}
           />
+          {compact && !ownTree && username && (
+            <span className="tree-owner"><span>{username}</span>’s tree</span>
+          )}
           {!treeLoaded && <Loading />}
         </section>
       </main>}

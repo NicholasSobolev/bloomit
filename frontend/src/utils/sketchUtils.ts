@@ -76,3 +76,19 @@ export function drawLeaf(target: p5 | p5.Graphics, angleDeg: number, scale: numb
   target.endShape(target.CLOSE);
   target.pop();
 }
+
+// One leaf represents an active date, even when several commits share it.
+export function recordVisit(profile: string, dates: string[]) {
+  const key = `bloomit:tree-dates:${profile}`;
+  try {
+    const saved = localStorage.getItem(key);
+    localStorage.setItem(key, JSON.stringify(dates));
+    const previous: unknown = JSON.parse(saved ?? "null");
+    if (Array.isArray(previous) && previous.every(date => typeof date === "string")) {
+      return dates.filter(date => !previous.includes(date));
+    }
+  } catch {
+    // A blocked store or malformed history should never prevent drawing.
+  }
+  return [];
+}
