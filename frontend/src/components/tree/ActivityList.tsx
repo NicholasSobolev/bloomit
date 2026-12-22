@@ -1,20 +1,21 @@
 import { useMemo, useRef, useState } from "react";
 import { FiBook, FiChevronRight, FiExternalLink, FiGitCommit, FiSearch, FiX } from "react-icons/fi";
 import type { CommitDay } from "../../hooks/useCommitData";
+import type { CommitSortMode } from "../../types/Tree.types";
 import { buildDisplayCommitGroups, getSelectedCommitDetails } from "../../utils/commitUtils";
 import CommitDetailsModal from "./CommitDetailsModal";
 
 interface ActivityListProps {
   commitDays: CommitDay[];
+  sortMode: CommitSortMode;
+  onSortModeChange: (mode: CommitSortMode) => void;
   partial: boolean;
   loading: boolean;
   failed: boolean;
   onRetry: () => void;
-  onHighlight: (url: string | null) => void;
 }
 
-export default function ActivityList({ commitDays, partial, loading, failed, onRetry, onHighlight }: ActivityListProps) {
-  const [view, setView] = useState<"Commits" | "Repositories">("Commits");
+export default function ActivityList({ commitDays, sortMode, onSortModeChange, partial, loading, failed, onRetry }: ActivityListProps) {
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState<CommitDay | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -32,20 +33,19 @@ export default function ActivityList({ commitDays, partial, loading, failed, onR
   const commits = activity.commits.filter(c =>
     [c.message, c.repository, c.date].some(field => field.toLowerCase().includes(term)));
   const repos = activity.repos.filter(repo => repo.date.toLowerCase().includes(term));
-  const isCommits = view === "Commits";
+  const isCommits = sortMode === "date";
   const empty = isCommits ? !commits.length : !repos.length;
 
   return (
     <section className="activity" aria-label="Recent activity">
       <div className="views">
-        {(["Commits", "Repositories"] as const).map(label => (
-          <button key={label} aria-pressed={view === label} onClick={() => {
-            onHighlight(null);
-            setView(label);
+        {(["date", "repository"] as const).map(mode => (
+          <button key={mode} aria-pressed={sortMode === mode} onClick={() => {
+            onSortModeChange(mode);
             setQuery("");
             list.current?.scrollTo(0, 0);
           }}>
-            {label === "Commits" ? <FiGitCommit /> : <FiBook />}{label}
+            {mode === "date" ? <><FiGitCommit />Commits</> : <><FiBook />Repositories</>}
           </button>
         ))}
       </div>
@@ -55,9 +55,9 @@ export default function ActivityList({ commitDays, partial, loading, failed, onR
           ref={input}
           id="activity-search"
           placeholder={isCommits ? "Search commits, dates or repos" : "Search repositories"}
-          aria-label={`Search ${view.toLowerCase()}`}
+          aria-label={isCommits ? "Search commits" : "Search repositories"}
           value={query}
-          onChange={event => { onHighlight(null); setQuery(event.target.value); list.current?.scrollTo(0, 0); }}
+          onChange={event => { setQuery(event.target.value); list.current?.scrollTo(0, 0); }}
           onKeyDown={event => {
             if (event.key === "Escape") setQuery("");
             if (event.key === "Enter") list.current?.querySelector<HTMLElement>("a,button")?.click();
@@ -89,10 +89,6 @@ export default function ActivityList({ commitDays, partial, loading, failed, onR
         {empty && ((!loading && !failed && !partial) || term) && <p>{term ? "No matches. Try a shorter search." : "No commits in the last 30 days. New commits will appear here."}</p>}
         {isCommits ? commits.map(commit => (
           <a
-            onMouseEnter={() => onHighlight(commit.url)}
-            onMouseLeave={event => onHighlight(event.currentTarget.matches(":focus-visible") ? commit.url : null)}
-            onFocus={() => onHighlight(commit.url)}
-            onBlur={() => onHighlight(null)}
             key={commit.url} href={commit.url} target="_blank" rel="noreferrer" title={commit.message}>
             <span><strong>{commit.message}</strong><small title={commit.repository}>{commit.repository}</small></span>
             <time dateTime={commit.date}>{new Date(commit.date).toLocaleDateString(undefined, {

@@ -12,6 +12,12 @@ export interface CommitDay {
     repository: string;
     timestamp?: string;
   }[];
+  /** All GitHub contributions that day, when the calendar gives counts. */
+  contributions?: number;
+  /** The day is active, but its commits are not all loaded yet. */
+  pending?: boolean;
+  /** Note from a local check-in. */
+  note?: string;
 }
 
 interface CommitStats {

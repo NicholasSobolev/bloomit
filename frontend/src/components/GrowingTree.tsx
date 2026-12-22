@@ -1,155 +1,129 @@
 import { useEffect, useRef, useState } from "react";
-import { FiPause, FiPlay } from "react-icons/fi";
-import { generateSkeleton, mulberry32, treeGeometry } from "../utils/sketchUtils";
+import { FaFire } from "react-icons/fa";
+import { FiChevronLeft, FiChevronRight } from "react-icons/fi";
+import { BARK, LEAF_GREENS, generateSkeleton, hashString, mulberry32, treeGeometry } from "../utils/sketchUtils";
 
-const leafPath = "M0 0 Q-11 -15 0 -30 Q11 -15 0 0";
-type LeafPosition = { x: number; y: number; angle: number };
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const leafShape = new Path2D("M0 0 Q-11 -15 0 -30 Q11 -15 0 0");
+
+// Like a real profile: the name seeds the tree, active days decide how much of it has grown.
+const examples = [
+  { name: "Noor", days: 27, streak: 21 },
+  { name: "Maya", days: 23, streak: 12 },
+  { name: "Eli", days: 18, streak: 9 },
+].map(example => {
+  const random = mulberry32(hashString(example.name.toLowerCase()));
+  const { branches, leaves } = treeGeometry(generateSkeleton(random, 200), 220, example.days);
+  const buds = leaves.map(leaf => ({
+    ...leaf,
+    openAt: leaf.depth + random() * 2,
+    color: `rgb(${LEAF_GREENS[Math.floor(random() * LEAF_GREENS.length)]})`,
+  }));
+  const mature = Math.max(...leaves.map(leaf => leaf.depth)) + 2;
+  return { ...example, branches, buds, mature, portrait: `/portraits/${example.name.toLowerCase()}.jpg` };
+});
+
+// Every tree shares one scale and trunk position, so the trunk stays put between people.
+const everyLeaf = examples.flatMap(example => example.buds);
+const halfWidth = Math.max(...everyLeaf.map(leaf => Math.abs(leaf.x))) + 36;
+const fullHeight = 36 - Math.min(...everyLeaf.map(leaf => leaf.y));
+const trunkOnly = 1;
+
+function drawTree(ctx: CanvasRenderingContext2D, { branches, buds }: typeof examples[number], stage: number) {
+  const { width, height } = ctx.canvas;
+  const scale = Math.min(width / (halfWidth * 2), height / fullHeight);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.setTransform(scale, 0, 0, scale, width / 2, height);
+  ctx.lineCap = "round";
+  ctx.strokeStyle = `rgb(${BARK})`;
+  for (const { x1, x2, y1, y2, len, depth } of branches) {
+    const length = Math.min(1, stage - depth);
+    if (length <= 0) continue;
+    ctx.lineWidth = Math.max(1, len * 0.066);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x1 + (x2 - x1) * length, y1 + (y2 - y1) * length);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 0.8;
+  for (const leaf of buds) {
+    if (leaf.openAt > stage) continue;
+    ctx.save();
+    ctx.translate(leaf.x, leaf.y);
+    ctx.rotate(leaf.angle * Math.PI / 180);
+    ctx.fillStyle = leaf.color;
+    ctx.fill(leafShape);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
 
 export default function GrowingTree() {
-  const [highlights, setHighlights] = useState<LeafPosition[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const stage = useRef(0);
+  const [index, setIndex] = useState(0);
+  const [target, setTarget] = useState(0);
+  const [auto, setAuto] = useState(!reducedMotion.matches);
+  const leaving = target !== index;
+  const example = examples[index];
 
   useEffect(() => {
-    const element = canvas.current;
-    const ctx = element?.getContext("2d");
-    if (!element || !ctx) return;
+    for (const { portrait } of examples) new Image().src = portrait;
+    const onChange = () => setAuto(!reducedMotion.matches);
+    reducedMotion.addEventListener("change", onChange);
+    return () => reducedMotion.removeEventListener("change", onChange);
+  }, []);
 
-    const random = mulberry32(42);
-    const { branches, leaves } = treeGeometry(generateSkeleton(random, 200), 220);
-    const depth = Math.max(...leaves.map(leaf => leaf.depth));
-    const xs = leaves.map(leaf => leaf.x);
-    const left = Math.min(...xs) - 36;
-    const right = Math.max(...xs) + 36;
-    const height = 48 - Math.min(...leaves.map(leaf => leaf.y));
-    const greens = ["#396925", "#538b32", "#739f38", "#91ba48", "#48842a"];
-    const buds = leaves.map(leaf => ({
-      ...leaf,
-      openAt: leaf.depth + random() * 2,
-      color: greens[Math.floor(random() * greens.length)],
-    }));
-    const leafShape = new Path2D(leafPath);
-    const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    let frame = 0;
+  useEffect(() => {
+    if (!auto || leaving) return;
+    const timer = window.setTimeout(() => setTarget((index + 1) % examples.length), 6000);
+    return () => window.clearTimeout(timer);
+  }, [auto, index, leaving]);
+
+  // Shrink back to the trunk, then change person, so the card and tree always switch together.
+  useEffect(() => {
+    const ctx = canvas.current?.getContext("2d");
+    if (!ctx) return;
+    const from = stage.current;
+    const to = leaving ? trunkOnly : example.mature;
+    const duration = leaving ? (auto ? 700 : 350) : from < trunkOnly ? 4000 : 2000;
     let start = 0;
-
-    const { width: canvasWidth, height: canvasHeight } = element;
-    const scale = Math.min(canvasWidth / (right - left), canvasHeight / height);
-    ctx.resetTransform();
-    ctx.clearRect(0, 0, canvasWidth, canvasHeight);
-    ctx.translate((canvasWidth - (left + right) * scale) / 2, canvasHeight - 8 * scale);
-    ctx.scale(scale, scale);
-    ctx.lineCap = "round";
-    ctx.strokeStyle = "#905526";
-
-    // Keep mature branches and leaves on the canvas and paint only new growth.
-    let previous = 0;
-    function draw(time: number) {
-      if (!ctx) return;
-      if (!start) start = time;
-      const progress = motion.matches ? 1 : Math.min(1, (time - start) / 4000);
-      const stage = 0.35 + progress * (depth + 2);
-      for (const branch of branches) {
-        const length = Math.min(1, stage - branch.depth);
-        const from = Math.max(0, previous - branch.depth);
-        if (length <= from) continue;
-        const { x1, x2, y1, y2, len } = branch;
-        ctx.lineWidth = Math.max(1, len * 0.066);
-        ctx.beginPath();
-        ctx.moveTo(x1 + (x2 - x1) * from, y1 + (y2 - y1) * from);
-        ctx.lineTo(x1 + (x2 - x1) * length, y1 + (y2 - y1) * length);
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 0.8;
-      for (const leaf of buds) {
-        if (leaf.openAt <= previous || leaf.openAt > stage) continue;
-        ctx.save();
-        ctx.translate(leaf.x, leaf.y);
-        ctx.rotate(leaf.angle * Math.PI / 180);
-        ctx.fillStyle = leaf.color;
-        ctx.fill(leafShape);
-        ctx.restore();
-      }
-      previous = stage;
-      ctx.globalAlpha = 1;
+    let frame = requestAnimationFrame(function draw(time) {
+      start ||= time;
+      const progress = reducedMotion.matches ? 1 : Math.min(1, (time - start) / duration);
+      stage.current = from + (to - from) * progress;
+      drawTree(ctx, example, stage.current);
       if (progress < 1) {
         frame = requestAnimationFrame(draw);
-        return;
+      } else if (leaving) {
+        setIndex(target);
       }
-
-      // Anchor highlights to real leaves in the upper canopy, clear of the caption.
-      const transform = ctx.getTransform();
-      const canopy = buds.map(leaf => {
-        const point = transform.transformPoint(leaf);
-        return { x: point.x / canvasWidth, y: point.y / canvasHeight, angle: leaf.angle };
-      });
-      setHighlights(examples.map(({ target }) => {
-        const distance = (leaf: LeafPosition) => Math.hypot(leaf.x - target, leaf.y - 0.32);
-        return canopy.reduce((best, leaf) => distance(leaf) < distance(best) ? leaf : best);
-      }));
-    }
-
-    frame = requestAnimationFrame(draw);
+    });
     return () => cancelAnimationFrame(frame);
-  }, []);
+  }, [auto, example, leaving, target]);
+
+  // Choosing a tree ends the automatic tour so it never moves on mid-look.
+  function browse(step: number) {
+    setAuto(false);
+    setTarget((target + step + examples.length) % examples.length);
+  }
 
   return (
     <figure className="hero-tree">
-      <canvas ref={canvas} width={1600} height={1360} role="img" aria-label="A fractal tree growing new branches and leaves" />
-      {highlights.length > 0 && <TreeCaption highlights={highlights} />}
-    </figure>
-  );
-}
-
-const examples = [
-  { name: "Maya", target: 0.28, days: 23, commits: 68, improvement: 15 },
-  { name: "Eli", target: 0.53, days: 18, commits: 42, improvement: 20 },
-  { name: "Noor", target: 0.76, days: 27, commits: 93, improvement: 8 },
-];
-
-function TreeCaption({ highlights }: { highlights: LeafPosition[] }) {
-  const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches);
-  const example = examples[index % examples.length];
-  const leaf = highlights[index % examples.length];
-
-  useEffect(() => {
-    const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = () => setPaused(motion.matches);
-    motion.addEventListener("change", onChange);
-    return () => motion.removeEventListener("change", onChange);
-  }, []);
-
-  useEffect(() => {
-    if (paused) return;
-    const timer = window.setInterval(() => setIndex(i => i + 1), 6000);
-    return () => window.clearInterval(timer);
-  }, [paused]);
-
-  return (
-    <>
-      {index > 0 && (
-        <svg key={index} className="hero-highlight" aria-hidden="true" viewBox="-36 -36 72 72"
-          style={{
-            left: leaf.x * 100 + "%",
-            top: leaf.y * 100 + "%",
-            animationPlayState: paused ? "paused" : "running",
-          }}>
-          <circle r="17" stroke="#f4ffbd" strokeWidth="2" fill="#91ba4855" />
-          <path d={leafPath} transform={`rotate(${leaf.angle})`} fill="#b4ff78" />
-          <circle r="3.5" fill="#dcffb4" />
-        </svg>
-      )}
-      <figcaption aria-label="Sample coding activity">
-        <img width="38" height="38" src={`/portraits/${example.name.toLowerCase()}.jpg`} alt="" />
-        <div>
-          <strong>{example.name}</strong> · Last 30 days
-          <span>{example.days} active days · {example.commits} commits</span>
-          <small>+{example.improvement}% coding activity</small>
+      <canvas ref={canvas} width={1600} height={1360} role="img"
+        aria-label={`${example.name}’s example tree, grown from ${example.days} active days in the last 30`} />
+      <figcaption aria-live={auto ? "off" : "polite"}>
+        <button aria-label="Previous example tree" onClick={() => browse(-1)}><FiChevronLeft /></button>
+        <div key={index} className={leaving ? "leaving" : undefined}>
+          <img width="44" height="44" src={example.portrait} alt="" />
+          <p>
+            <strong>{example.name}’s tree</strong>
+            <span><FaFire className="streak-flame" aria-hidden /> {example.streak}-day streak</span>
+          </p>
         </div>
-        <button aria-label={paused ? "Play examples" : "Pause examples"} onClick={() => setPaused(!paused)}>
-          {paused ? <FiPlay /> : <FiPause />}
-        </button>
+        <button aria-label="Next example tree" onClick={() => browse(1)}><FiChevronRight /></button>
       </figcaption>
-    </>
+    </figure>
   );
 }

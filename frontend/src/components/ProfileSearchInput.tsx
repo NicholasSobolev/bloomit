@@ -14,6 +14,14 @@ interface ProfileSearchInputProps {
   onViewProfile: (username: string) => void;
 }
 
+// Open upward when the list would run past the screen and stretch the page.
+function keepOnScreen(menu: HTMLDivElement | null) {
+  if (menu && menu.getBoundingClientRect().bottom > window.innerHeight) {
+    menu.style.top = "auto";
+    menu.style.bottom = "calc(100% + 8px)";
+  }
+}
+
 export default function ProfileSearchInput({
   onViewProfile,
 }: ProfileSearchInputProps) {
@@ -137,53 +145,53 @@ export default function ProfileSearchInput({
             }}
             placeholder="GitHub username or URL"
           />
-
-          {isOpen && !invalid && (
-            <Box
-              position="absolute"
-              top="calc(100% + 8px)"
-              left={0}
-              right={0}
-              zIndex={10}
-              bg="var(--paper)"
-              border="1px solid"
-              borderColor="rgba(112, 142, 136, 0.55)"
-              borderRadius="10px"
-              overflow="hidden"
-            >
-              {results.map((profile, index) => (
-                <Flex
-                  key={profile.login}
-                  align="center"
-                  gap={2}
-                  px={3}
-                  py={2}
-                  cursor="pointer"
-                  bg={index === highlightedIndex ? "rgba(112, 142, 136, 0.24)" : "transparent"}
-                  _hover={{ bg: "rgba(112, 142, 136, 0.2)" }}
-                  onMouseEnter={() => setHighlightedIndex(index)}
-                  onPointerDown={(event) => {
-                    event.preventDefault();
-                    submitSearch(profile.login);
-                  }}
-                >
-                  {profile.avatar_url && (
-                    <Image
-                      src={profile.avatar_url}
-                      alt={profile.login}
-                      boxSize="24px"
-                      borderRadius="full"
-                    />
-                  )}
-                  <Text fontSize="sm" color="var(--ink)" truncate>
-                    @{profile.login}
-                  </Text>
-                </Flex>
-              ))}
-            </Box>
-          )}
         </Box>
         <Button aria-label="View tree" onClick={() => submitSearch()}><FiArrowRight /></Button>
+        {isOpen && !invalid && (
+          <Box
+            ref={keepOnScreen}
+            position="absolute"
+            top="calc(100% + 8px)"
+            left="-1px"
+            right="-1px"
+            zIndex={10}
+            bg="var(--paper)"
+            border="1px solid"
+            borderColor="rgba(112, 142, 136, 0.55)"
+            borderRadius="10px"
+            overflow="hidden"
+          >
+            {results.map((profile, index) => (
+              <Flex
+                key={profile.login}
+                align="center"
+                gap={2}
+                px={3}
+                py={2}
+                cursor="pointer"
+                bg={index === highlightedIndex ? "rgba(112, 142, 136, 0.24)" : "transparent"}
+                _hover={{ bg: "rgba(112, 142, 136, 0.2)" }}
+                onMouseEnter={() => setHighlightedIndex(index)}
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  submitSearch(profile.login);
+                }}
+              >
+                {profile.avatar_url && (
+                  <Image
+                    src={profile.avatar_url}
+                    alt={profile.login}
+                    boxSize="24px"
+                    borderRadius="full"
+                  />
+                )}
+                <Text fontSize="sm" color="var(--ink)" truncate>
+                  @{profile.login}
+                </Text>
+              </Flex>
+            ))}
+          </Box>
+        )}
         {invalid && (
           <small id="profile-error" role="alert">
             Enter a valid GitHub username or profile URL.
