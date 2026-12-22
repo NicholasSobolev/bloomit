@@ -248,7 +248,7 @@ def activity_summary(username, today, token):
                 "growth_velocity_pct": growth_percent(current, previous),
                 "has_history": older,
                 "daily_contributions": {day.isoformat(): count for day, count in counts.items()
-                                        if day >= today - timedelta(days=6)},
+                                        if day >= today - timedelta(days=29)},
                 "contribution_days": sorted(day.isoformat() for day in counts),
                 **activity_stats(today, counts),
             }
@@ -291,18 +291,26 @@ def get_commit_data():
 
     part = request.args.get("part", "all")
     token = request.cookies.get(TOKEN_COOKIE) or os.getenv("GITHUB_PUBLIC_TOKEN")
-    if part not in {"details", "summary", "history"}:
+    day = None
+    if part == "day":
+        try:
+            day = datetime.strptime(request.args.get("date", ""), "%Y-%m-%d").date()
+        except ValueError:
+            return jsonify({"error": "Invalid date"}), 400
+        if not today - timedelta(days=29) <= day <= today:
+            return jsonify({"error": "Date is outside the last 30 days"}), 400
+    elif part not in {"details", "summary", "history"}:
         return fetch_activity(username, viewer_zone, today, token, "all")
 
     # Never share signed-in responses across sessions or calendar boundaries.
-    key = (sha256((token or "").encode()).digest(), username.lower(), viewer_zone.key, today, part)
+    key = (sha256((token or "").encode()).digest(), username.lower(), viewer_zone.key, today, part, day)
     with cache_lock:
         cached = activity_cache.get(key)
-    ttl = 3600 if part == "history" else 60
+    ttl = 3600 if part == "history" or (day and day < today) else 60
     if cached and monotonic() - cached[0] < ttl and request.args.get("refresh") != "1":
         return jsonify(cached[1])
 
-    result = fetch_activity(username, viewer_zone, today, token, part)
+    result = fetch_day(username, viewer_zone, day) if day else fetch_activity(username, viewer_zone, today, token, part)
     if isinstance(result, tuple):
         return result
     data = result.get_json()
@@ -313,13 +321,52 @@ def get_commit_data():
     with cache_lock:
         activity_cache[key] = (monotonic(), data)
         activity_cache.move_to_end(key)
-        if len(activity_cache) > 128:
+        if len(activity_cache) > 512:
             activity_cache.popitem(last=False)
     return result
 
 
 activity_cache = OrderedDict()
 cache_lock = Lock()
+
+
+def describe_commit(item):
+    repository = item.get("repository", {})
+    return {
+        "message": item["commit"]["message"].split("\n")[0],
+        "url": item["html_url"],
+        "repository": repository.get("full_name") or repository.get("name") or "Unknown repository",
+        "timestamp": item["commit"]["author"]["date"],
+    }
+
+
+def fetch_day(username, viewer_zone, day):
+    # One search per day keeps very active profiles within GitHub's search limits.
+    start = datetime.combine(day, time.min, tzinfo=viewer_zone)
+    end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=viewer_zone) - timedelta(seconds=1)
+    try:
+        response = requests.get(
+            f"{GITHUB_API_URL}/search/commits",
+            timeout=GITHUB_TIMEOUT,
+            headers=github_headers(public=True),
+            params={"q": f"author:{username} author-date:{start.isoformat()}..{end.isoformat()} merge:false",
+                    "sort": "author-date", "order": "desc", "per_page": 100},
+        )
+        response.raise_for_status()
+        data = response.json()
+        # Forks and mirrors repeat the same commit.
+        commits = {item["sha"]: describe_commit(item) for item in reversed(data["items"])
+                   if len(item.get("parents", [])) <= 1}
+        partial = bool(data.get("incomplete_results")) or data["total_count"] > len(data["items"])
+    except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+        logger.error("Day fetch failed (%s)", type(exc).__name__)
+        return jsonify({"error": "Could not load commits"}), 502
+    return jsonify({
+        "date": day.isoformat(),
+        "partial": partial,
+        "commits": sorted(commits.values(), key=lambda commit: datetime.fromisoformat(
+            commit["timestamp"].replace("Z", "+00:00")), reverse=True),
+    })
 
 
 def fetch_activity(username, viewer_zone, today, token, part):
@@ -383,23 +430,13 @@ def fetch_activity(username, viewer_zone, today, token, part):
 
                 total_commits += 1
                 date = local_day.isoformat()
-                message = item["commit"]["message"].split("\n")[0]
-                url = item["html_url"]
-                repository_info = item.get("repository", {})
-                repository = repository_info.get("full_name") or repository_info.get("name") or "Unknown repository"
-
-                commit_entry = {
-                    "message": message,
-                    "url": url,
-                    "repository": repository,
-                    "timestamp": timestamp,
-                }
+                commit_entry = describe_commit(item)
 
                 if date not in commit_day_map:
                     commit_day_map[date] = {
                         "count": 0,
-                        "message": message,
-                        "url": url,
+                        "message": commit_entry["message"],
+                        "url": commit_entry["url"],
                         "commits": [],
                     }
 

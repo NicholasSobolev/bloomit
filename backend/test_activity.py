@@ -178,7 +178,7 @@ class ActivityTests(TestCase):
         self.assertEqual(data["total_contributions"], 30)
         self.assertEqual(data["growth_velocity_pct"], 0)
         self.assertTrue(data["has_history"])
-        self.assertEqual(len(data["daily_contributions"]), 7)
+        self.assertEqual(len(data["daily_contributions"]), 30)
 
     def test_session_calendar_and_cache_do_not_leak_into_public_profile(self):
         url = "/commit_activity?username=learner&part=summary"
@@ -266,6 +266,43 @@ class ActivityTests(TestCase):
         self.assertEqual(get.call_count, 2)
         self.assertEqual(data["commit_days"][0]["count"], 1)
         self.assertFalse(data["partial"])
+
+    def day(self, date, **query):
+        with patch("app.datetime", wraps=datetime) as clock:
+            clock.now.return_value = self.now
+            return app.test_client().get("/commit_activity", query_string={
+                "username": "learner", "timezone": "America/Toronto", "part": "day", "date": date, **query})
+
+    def test_day_searches_one_local_day_without_mirrors_or_merges(self):
+        def commit(sha, hour, parents=1):
+            return {"sha": sha, "parents": [{}] * parents, "html_url": f"https://example.com/{sha}",
+                    "repository": {"full_name": "learner/app"},
+                    "commit": {"author": {"date": f"2026-03-12T{hour:02}:00:00-04:00"}, "message": f"{sha}\n\nbody"}}
+
+        items = [commit("b", 12), commit("a", 9), commit("b", 12), commit("merge", 13, 2)]
+        with patch("app.requests.get") as get:
+            get.return_value.json.return_value = {"items": items, "total_count": 250}
+            response = self.day("2026-03-12")
+            self.day("2026-03-12")
+        self.assertEqual(get.call_count, 1)
+        self.assertIn("author-date:2026-03-12T00:00:00-04:00..2026-03-12T23:59:59-04:00",
+                      get.call_args.kwargs["params"]["q"])
+        data = response.get_json()
+        self.assertEqual([item["message"] for item in data["commits"]], ["b", "a"])
+        self.assertTrue(data["partial"])
+
+    def test_day_failure_is_not_cached(self):
+        with patch("app.requests.get", side_effect=requests.Timeout):
+            self.assertEqual(self.day("2026-03-12").status_code, 502)
+        with patch("app.requests.get") as get:
+            get.return_value.json.return_value = {"items": [], "total_count": 0}
+            self.assertEqual(self.day("2026-03-12").get_json()["commits"], [])
+
+    def test_day_rejects_dates_outside_the_window(self):
+        with patch("app.requests.get") as get:
+            for date in ["", "nope", "2026-02-28", "2026-03-31"]:
+                self.assertEqual(self.day(date).status_code, 400)
+        get.assert_not_called()
 
     def test_missing_calendar_cell_is_unknown(self):
         with patch("app.requests.get") as get, self.assertLogs("app"):
