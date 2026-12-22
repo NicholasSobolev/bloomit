@@ -39,6 +39,8 @@ body {
 button, a { cursor: pointer; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--green); outline-offset: 4px; }
 .landing {
+  /* Faint grayscale noise, tiled as paper grain. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='.09'/%3E%3C/svg%3E");
   min-height: 100svh;
   display: flex;
   flex-direction: column;
@@ -61,65 +63,62 @@ nav :is(a,button):hover, dialog button:hover { color: var(--green); }
   display: grid;
   grid-template-columns: 45% 55%;
   align-items: center;
-  padding: 16px 0 8vh;
+  padding: 16px 0 5vh;
 }
 .hero h1 {
   font: 400 clamp(52px, 6.25vw, 104px)/1.02 Gelasio, Georgia, "Times New Roman", serif;
   letter-spacing: -.048em;
 }
 .hero section { position: relative; z-index: 1; }
-.hero p {
-  color: var(--muted);
+.hero section > p, .actions > p {
+  color: color-mix(in srgb, var(--ink) 40%, var(--muted));
   margin: 24px 0 32px;
   font-size: clamp(17px, 1.36vw, 21px);
   line-height: 1.55;
-  max-width: 24em;
+  max-width: 28em;
+  text-wrap: balance;
 }
 .hero-tree { position: relative; width: 111%; max-width: 86vh; justify-self: center; }
-.hero-tree canvas { width: 100%; }
+.hero-tree canvas { display: block; width: 100%; }
 .hero-tree figcaption {
   position: absolute;
-  left: 6%;
-  bottom: 0;
+  left: 2%;
+  bottom: 23%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  max-width: 94%;
-  padding: 8px 5px 8px 12px;
+  width: 272px;
+  padding: 10px 8px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 11px;
-  color: var(--muted);
   text-align: left;
-  font-size: 13px;
 }
+.hero-tree figcaption div { display: flex; align-items: center; gap: 12px; }
+.hero-tree figcaption .leaving { opacity: 0; }
 .hero-tree figcaption img { border-radius: 50%; }
-.hero-tree strong { color: var(--ink); font-weight: 550; }
-.hero-tree figcaption span { display: block; color: var(--ink); font-size: 15px; }
-.hero-tree small { color: var(--green); font-size: 13px; }
-.hero-tree button { display: grid; place-items: center; width: 32px; height: 32px; }
+.hero-tree figcaption p { text-align: center; color: var(--muted); font-size: 14px; line-height: 1.3; }
+.hero-tree strong { display: block; color: var(--ink); font: 400 25px/1.15 Gelasio, Georgia, "Times New Roman", serif; letter-spacing: -.025em; }
+.hero-tree figcaption span { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.hero-tree button { font-size: 20px; display: grid; place-items: center; width: 32px; height: 32px; color: var(--muted); }
 .hero-tree button:hover { color: var(--green); }
-.hero-highlight { display: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .hero-tree figcaption { animation: caption-in 1.4s ease-out; }
-  .hero-highlight {
-    display: block;
-    position: absolute;
-    width: clamp(48px, 11%, 80px);
-    transform: translate(-50%, -50%);
-    filter: drop-shadow(0 0 6px #b4ff78);
-    pointer-events: none;
-    animation: leaf-glow 1.6s ease-in-out forwards;
-  }
+  .hero-tree figcaption div { animation: caption-in .5s ease-out; transition: opacity .5s; }
 }
 @keyframes caption-in {
-  from { opacity: 0; transform: translateY(-6px); }
+  from { opacity: 0; }
 }
-@keyframes leaf-glow {
-  0%, 100% { opacity: 0; }
-  25%, 55% { opacity: 1; }
+.landing footer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 16px 24px;
+  color: var(--muted);
+  font-size: 13px;
 }
+.landing footer i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; opacity: .5; }
+.landing footer :is(a,button):hover { color: var(--green); }
 .actions { width: min(100%, 398px); }
 .login, .profile-search {
   width: 100%;
@@ -180,12 +179,11 @@ dialog p { margin-top: 16px; color: var(--muted); }
 @media (max-width: 850px) {
   .landing header, .hero { width: 90%; }
   .hero { display: flex; flex-direction: column-reverse; justify-content: center; text-align: center; padding: 0 0 55px; }
-  .hero-tree { width: min(96vw, 420px); max-width: none; }
-  .hero-tree figcaption { left: 2%; gap: 6px; max-width: 96%; }
-  .hero-tree figcaption span { font-size: 14px; }
+  .hero-tree { width: min(96vw, 420px); max-width: none; margin-bottom: 16px; }
+  .hero-tree figcaption { bottom: 0; }
   .hero h1 { font-size: clamp(42px, 11vw, 68px); line-height: 1.04; }
   .hero h1 { margin-top: 2svh; }
-  .hero p { font-size: 16px; margin: 16px auto 24px; }
+  .hero section > p, .actions > p { font-size: 16px; margin: 16px auto 24px; }
   .actions { margin: auto; }
   .brand { font-size: 23px; gap: 6px; }
   .brand img { width: 27px; }
@@ -363,7 +361,8 @@ dialog p { margin-top: 16px; color: var(--muted); }
 }
 nav .return-tree:hover { background: var(--button-hover); color: var(--button-text); }
 
-.start-local { width: 100%; margin-top: 16px; color: var(--green); font-weight: 500; }
+.start-local { width: 100%; margin-top: 16px; color: color-mix(in srgb, var(--green) 50%, var(--muted)); font-weight: 450; }
+.start-local:hover { color: var(--green); }
 .start-local:hover, .check-entry button:hover { text-decoration: underline; }
 .check-in { font-size: 14px; min-width: 0; }
 .check-in > :not(summary) { margin-top: 8px; }
