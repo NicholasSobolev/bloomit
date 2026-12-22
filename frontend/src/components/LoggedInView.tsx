@@ -12,9 +12,12 @@ import ActivityList from "./tree/ActivityList";
 import ProfileSearchInput from "./ProfileSearchInput";
 
 import { type CommitDay, useCommitData } from "../hooks/useCommitData";
+import { useDayCommits } from "../hooks/useDayCommits";
+import { buildActiveDays } from "../utils/commitUtils";
 import { dateBefore, nextStreakMilestone, readCheckIns, summarizeActivity, type CheckIns } from "../utils/activity";
 import CheckIn from "./CheckIn";
 import { toaster } from "./ui/toast";
+import type { CommitSortMode } from "../types/Tree.types";
 
 const noCommits: CommitDay[] = [];
 
@@ -45,7 +48,6 @@ export default function LoggedInView({
 }: LoggedInViewProps) {
   const { today, data, isLoading, detailsLoading, detailsFailed, failed, retry, retryDetails } = useCommitData(username);
   const commitDays = data?.commit_days ?? noCommits;
-  const [highlightedUrl, setHighlightedUrl] = useState<string | null>(null);
   const [treeLoaded, setTreeLoaded] = useState(false);
   const onTreeLoad = useCallback(() => setTreeLoaded(true), []);
   const storageKey = username ? `bloomit:check-ins:github:${username.toLowerCase()}` : "bloomit:check-ins:guest";
@@ -75,6 +77,16 @@ export default function LoggedInView({
     }
   }
 
+  const [sortMode, setSortMode] = useState<CommitSortMode>("date");
+  const { results: dayResults, load: loadDay } = useDayCommits(username);
+  const contributions = data?.daily_contributions;
+  const complete = !username || (!!data && !partial);
+  // Every active day gets a glowing leaf. Repositories need the commits themselves.
+  const treeDays = useMemo(
+    () => sortMode === "repository" ? commitDays
+      : buildActiveDays({ today, dates, commitDays, complete, contributions, checkIns }),
+    [sortMode, today, dates, commitDays, complete, contributions, checkIns],
+  );
   const [collapsed, setCollapsed] = useState(false);
   const [width, setWidth] = useState(() => Number(localStorage.getItem("sidebar-width")) || 380);
   const [viewport, setViewport] = useState(window.innerWidth);
@@ -215,7 +227,8 @@ export default function LoggedInView({
               failed={detailsFailed}
               onRetry={retryDetails}
               commitDays={commitDays}
-              onHighlight={setHighlightedUrl}
+              sortMode={sortMode}
+              onSortModeChange={setSortMode}
             />}
           </div>
           {!collapsed && (
@@ -241,14 +254,16 @@ export default function LoggedInView({
         </aside>
         <section className="canvas" aria-label="Activity tree">
           <Tree
-            highlightedUrl={compact ? null : highlightedUrl}
             visitProfile={failed || isLoading || !calendarAvailable ? undefined : username ? `github:${username.toLowerCase()}` : "guest"}
             today={today}
             activityDates={dates}
             userId={username || "guest"}
             streak={streak}
             activeDays={activeDays}
-            commitDays={commitDays}
+            commitDays={treeDays}
+            commitSortMode={sortMode}
+            dayResults={dayResults}
+            onLoadDay={loadDay}
             onLoad={onTreeLoad}
           />
           {compact && !ownTree && username && (

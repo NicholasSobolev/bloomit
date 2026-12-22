@@ -1,4 +1,5 @@
 import type { CommitDay } from "../hooks/useCommitData";
+import type { DayResults } from "../hooks/useDayCommits";
 
 export type CommitSortMode = "date" | "repository";
 
@@ -7,10 +8,12 @@ export interface Activity {
   visitProfile?: string;
   today: string;
   activityDates: ReadonlySet<string>;
-  highlightedUrl: string | null;
   streak: number;
   activeDays: number;
   commitDays: CommitDay[];
+  commitSortMode: CommitSortMode;
+  dayResults: DayResults;
+  onLoadDay: (date: string) => void;
   onLoad?: () => void;
 }
 

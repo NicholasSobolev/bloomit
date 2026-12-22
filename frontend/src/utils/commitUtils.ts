@@ -1,5 +1,46 @@
 import type { CommitDay } from "../hooks/useCommitData";
+import type { DayResult } from "../hooks/useDayCommits";
 import type { CommitSortMode } from "../types/Tree.types";
+import { type CheckIns, dateBefore } from "./activity.ts";
+
+/** One entry per active day in the 30-day window, whether or not its commits are loaded. */
+export function buildActiveDays({ today, dates, commitDays, complete, contributions, checkIns }: {
+  today: string;
+  dates: ReadonlySet<string>;
+  commitDays: CommitDay[];
+  complete: boolean;
+  contributions?: Record<string, number>;
+  checkIns: CheckIns;
+}): CommitDay[] {
+  const loaded = new Map(commitDays.map(day => [day.date, day]));
+  return Array.from({ length: 30 }, (_, i) => dateBefore(today, 29 - i))
+    .filter(date => dates.has(date) || loaded.has(date))
+    .map(date => ({
+      ...(loaded.get(date) ?? { date, count: 0, message: "", url: "", commits: [] }),
+      contributions: contributions?.[date],
+      pending: !complete,
+      note: checkIns[date],
+    }));
+}
+
+/** Adds commits loaded for one day to those already known. */
+export function withDayResult(day: CommitDay, result?: DayResult): CommitDay {
+  if (!day.pending || !result || typeof result === "string") return day;
+  const commits = [...new Map([...day.commits, ...result.commits].map(commit => [commit.url, commit])).values()];
+  return { ...day, commits, count: commits.length, pending: false };
+}
+
+/** Explains a day that has no commits to list, or an incomplete list. */
+export function describeDay(day: CommitDay, result?: DayResult) {
+  if (day.pending && result === "loading") return "Loading commits…";
+  if (day.pending && result === "failed") return "Couldn’t load this day’s commits.";
+  if (day.commits.length) {
+    return typeof result === "object" && result.partial ? "Showing the commits GitHub returned. There may be more." : "";
+  }
+  if (day.note !== undefined && !day.contributions) return day.note || "Checked in.";
+  if (day.pending) return "Hover or click to load commits.";
+  return "No public commits found. This day may include reviews, issues or private work.";
+}
 export function buildDisplayCommitGroups(
   commitDays: CommitDay[],
   commitSortMode: CommitSortMode,
@@ -61,14 +102,14 @@ export function getSelectedCommitDetails(
     selectedCommitDay?.commits && selectedCommitDay.commits.length > 0
       ? selectedCommitDay.commits
       : selectedCommitDay
-        ? [
+        ? selectedCommitDay.url ? [
             {
               message: selectedCommitDay.message,
               url: selectedCommitDay.url,
               repository: "Unknown repository",
               timestamp: `${selectedCommitDay.date}T00:00:00Z`,
             },
-          ]
+          ] : []
         : []
   )
     .slice()

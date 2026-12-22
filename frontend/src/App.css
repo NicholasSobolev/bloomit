@@ -173,6 +173,7 @@ nav :is(a,button):hover, dialog button:hover { color: var(--green); }
 dialog { margin: auto; background: var(--paper); color: var(--ink); padding: 28px; width: min(450px, 92vw); border-radius: 16px; border: 1px solid var(--line); }
 dialog::backdrop { background: #001312ce; }
 dialog button { float: right; font-size: 22px; }
+dialog .retry { float: none; font-size: inherit; color: var(--green); text-decoration: underline; }
 dialog h2 { font-size: 22px; font-weight: 550; }
 dialog p { margin-top: 16px; color: var(--muted); }
 .loading { min-height: 100svh; align-content: center; display: grid; justify-items: center; gap: 20px; color: var(--muted); }

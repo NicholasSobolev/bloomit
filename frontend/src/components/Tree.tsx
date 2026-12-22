@@ -4,9 +4,8 @@ import { Box } from "@chakra-ui/react";
 import { dateBefore } from "../utils/activity";
 import type { CommitDay } from "../hooks/useCommitData";
 import CommitDetailsModal from "./tree/CommitDetailsModal";
-import SortModeToggle from "./tree/SortModeToggle";
-import { buildDisplayCommitGroups, getSelectedCommitDetails, sortCommitGroupsForSketch } from "../utils/commitUtils";
-import { drawLeaf, treeGeometry, generateSkeleton, hashString, mulberry32, recordVisit } from "../utils/sketchUtils";
+import { buildDisplayCommitGroups, describeDay, withDayResult, getSelectedCommitDetails, sortCommitGroupsForSketch } from "../utils/commitUtils";
+import { BARK, LEAF_GREENS, drawLeaf, treeGeometry, generateSkeleton, hashString, mulberry32, recordVisit } from "../utils/sketchUtils";
 import type { Activity, Bounds, LeafHit } from "../types/Tree.types.ts";
 
 export default function Tree({
@@ -14,22 +13,25 @@ export default function Tree({
   visitProfile,
   activityDates,
   today,
-  highlightedUrl,
   streak,
   activeDays,
   commitDays,
+  commitSortMode,
+  dayResults,
+  onLoadDay,
   onLoad,
 }: Activity) {
   const sketchRef = useRef<HTMLDivElement | null>(null);
   const fit = useRef<() => void>(null);
-  const highlight = useRef<(url: string | null) => void>(null);
-  const currentUrl = useRef<string | null>(null);
+  // Kept in a ref so loading a day redraws the canvas without resetting the camera.
+  const results = useRef(dayResults);
+  const redraw = useRef<() => void>(null);
   useEffect(() => {
-    currentUrl.current = highlightedUrl;
-    highlight.current?.(highlightedUrl);
-  }, [highlightedUrl]);
+    results.current = dayResults;
+    redraw.current?.();
+  }, [dayResults]);
   const [selectedCommitDay, setSelectedCommitDay] = useState<CommitDay | null>(null);
-  const [commitSortMode, setCommitSortMode] = useState<"date" | "repository">("date");
+  const [canFit, setCanFit] = useState(false);
 
   const skeleton = useMemo(() => {
     const seed = hashString(userId);
@@ -45,16 +47,18 @@ export default function Tree({
   useEffect(() => {
     let p5Instance: p5 | null = null;
     let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+    let loadTimer: ReturnType<typeof setTimeout> | null = null;
+    let cycleTimer: ReturnType<typeof setInterval> | null = null;
 
     const events = new AbortController();
     let observer: ResizeObserver | undefined;
     const sketch = (p: p5) => {
       const baseLen = p.map(activeDays, 0, 30, 42, 220, true);
-      const bR = p.map(streak, 0, 30, 90, 180, true);
-      const bG = p.map(streak, 0, 30, 55, 110, true);
-      const bB = 30;
-      const leafG = p.map(activeDays, 0, 30, 126, 178, true);
-      const leafR = p.map(activeDays, 0, 30, 78, 64, true);
+      // Bark warms with the streak and leaves grow richer with active days.
+      const [bR, bG, bB] = [90, 55, 30].map((dull, i) => p.map(streak, 0, 30, dull, BARK[i], true));
+      const leafAlpha = p.map(activeDays, 0, 30, 145, 215, true);
+      const pickGreen = mulberry32(hashString(userId));
+      const [leafR, leafG] = LEAF_GREENS[1];
 
       const sortedDays = sortCommitGroupsForSketch(displayCommitGroups, commitSortMode);
 
@@ -66,6 +70,9 @@ export default function Tree({
       const MAX_ZOOM = 5;
       const LEAF_HOVER_RADIUS = 20;
       const LEAF_CLICK_RADIUS = 28;
+      const CYCLE_MS = 4000;
+      // Long enough that sweeping across the canopy does not search GitHub for every leaf.
+      const LOAD_DELAY_MS = 350;
 
       const UI_BG = "rgba(3, 10, 10, 0.86)";
       const UI_BG_SOFT = "rgba(3, 10, 10, 0.78)";
@@ -75,12 +82,14 @@ export default function Tree({
       const UI_TEXT_MUTED = "#b4cec9";
 
       const camera = { x: 0, y: 0, zoom: 1 };
-      const pointer = { x: 0, y: 0 };
-      let linkedLeaf: LeafHit | undefined;
+      let fittedCamera = { ...camera };
+      const pointer = { x: -1, y: -1 };
       const growing = new Set<number>();
       let growthStart = 0;
 
       let manualHover: LeafHit | null = null;
+      let cycledLeaf: LeafHit | null = null;
+      let cycleIndex = -1;
 
       const { branches, leaves } = treeGeometry(skeleton, baseLen, activeDays);
       // Young trees can have more repositories than branch tips. Fan out
@@ -91,10 +100,12 @@ export default function Tree({
         const n = Math.floor(i / tips.length) + 1;
         leaves.push({ ...tip, angle: tip.angle + (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 35 });
       }
+      const leafColors = leaves.map(() => LEAF_GREENS[Math.floor(pickGreen() * LEAF_GREENS.length)]);
       let commitLeafIndices: number[] = [];
       let commitLeafHits: LeafHit[] = [];
       let tooltipCtaHitbox: { x: number; y: number; w: number; h: number; commit: CommitDay } | null = null;
       let tooltipCtaHovered = false;
+      let tooltipBox: { x: number; y: number; w: number; h: number } | null = null;
 
       let treeBounds: Bounds = { minX: -1, maxX: 1, minY: -1, maxY: 1 };
       let treeBuffer: p5.Graphics | null = null;
@@ -120,6 +131,30 @@ export default function Tree({
         p.redraw();
       };
 
+      const isOnScreen = (leaf: LeafHit) => {
+        const { x, y } = worldToScreen(leaf.x, leaf.y);
+        return x >= 0 && x <= p.width && y >= 0 && y <= p.height;
+      };
+
+      // Show only days with public commits to read. Others join once their commits are loaded.
+      // Hold the current leaf while the visitor is reading it or busy elsewhere.
+      const cycleLeaf = () => {
+        const box = tooltipBox;
+        const reading = box && pointer.x >= box.x && pointer.x <= box.x + box.w &&
+          pointer.y >= box.y && pointer.y <= box.y + box.h;
+        if (manualHover || reading || document.hidden || document.querySelector("dialog[open]")) return;
+        for (let step = 1; step <= commitLeafHits.length; step++) {
+          const index = (cycleIndex + step) % commitLeafHits.length;
+          const { commit } = commitLeafHits[index];
+          if (!withDayResult(commit, results.current[commit.date]).commits.length) continue;
+          if (!isOnScreen(commitLeafHits[index])) continue;
+          cycleIndex = index;
+          cycledLeaf = commitLeafHits[index];
+          requestRedraw();
+          return;
+        }
+      };
+
       const resetView = () => {
         const { minX, minY, maxX, maxY } = treeBounds;
         const fraction = 0.3 + 0.7 * activeDays / 30;
@@ -127,6 +162,7 @@ export default function Tree({
         camera.zoom = minZoom;
         camera.x = -(minX + maxX) * minZoom / 2;
         camera.y = -(minY + maxY + p.height) * minZoom / 2;
+        fittedCamera = { ...camera };
       };
 
       const setZoomAtScreenPoint = (targetZoom: number, screenX: number, screenY: number) => {
@@ -137,6 +173,12 @@ export default function Tree({
         camera.y = screenY - p.height / 2 - wy * newZoom;
         camera.zoom = newZoom;
       };
+
+      // Ignore the sub-pixel drift left by zooming in and back out.
+      const isFitted = () =>
+        camera.zoom <= minZoom * 1.001 &&
+        Math.abs(camera.x - fittedCamera.x) < 1 &&
+        Math.abs(camera.y - fittedCamera.y) < 1;
 
       const showMinimap = () => camera.zoom > minZoom && p.width >= 600;
 
@@ -227,15 +269,15 @@ export default function Tree({
           target.circle(0, 0, 30);
         }
 
-        const light = Math.sin(leaf.angle + i) * 24;
+        const [red, green, blue] = leafColors[i];
         drawLeaf(
           target,
           leaf.angle,
           isCommitLeaf ? 1.2 : 0.85,
-          isCommitLeaf ? 204 : leafR + light,
-          isCommitLeaf ? 255 : leafG + light,
-          isCommitLeaf ? 118 : 43 + light / 2,
-          isCommitLeaf ? 235 : 145,
+          isCommitLeaf ? 204 : red,
+          isCommitLeaf ? 255 : green,
+          isCommitLeaf ? 118 : blue,
+          isCommitLeaf ? 235 : leafAlpha,
         );
 
         if (isCommitLeaf) {
@@ -267,6 +309,10 @@ export default function Tree({
           treeBuffer.fill(leafR, leafG, 43);
           treeBuffer.ellipse(0, -26, 10, 16);
         }
+
+        // Trim the trunk's round end so it meets the ground line.
+        const ctx = treeBuffer.drawingContext;
+        if (ctx instanceof CanvasRenderingContext2D) ctx.clearRect(-50, 0, 100, 50);
 
         for (let i = 0; i < leaves.length; i++) {
           if ((commitLeafIndices[i] ?? -1) !== -1) continue;
@@ -328,16 +374,12 @@ export default function Tree({
         resetView();
         buildCommitAssignment();
         if (visitProfile) {
-          const commitDates = new Set(commitDays.map(day => day.date));
           const firstDay = dateBefore(today, 29);
           const dates = [...activityDates].filter(date => date >= firstDay && date <= today);
-          const extraDates = dates.filter(date => !commitDates.has(date));
           const added = recordVisit(visitProfile, dates);
           if (commitSortMode === "date" && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-            let extra = 0;
             commitLeafIndices.forEach((group, index) => {
-              const date = group < 0 ? extraDates[extra++] : sortedDays[group].date;
-              if (added.includes(date)) growing.add(index);
+              if (group >= 0 && added.includes(sortedDays[group].date)) growing.add(index);
             });
           }
         }
@@ -360,7 +402,8 @@ export default function Tree({
 
       const drawTooltip = (leaf: LeafHit) => {
         const s = worldToScreen(leaf.x, leaf.y);
-        const { commit } = leaf;
+        const result = results.current[leaf.commit.date];
+        const commit = withDayResult(leaf.commit, result);
         const boxW = Math.max(220, Math.min(300, p.width - 16));
         const pad = 10;
         const lineH = 20;
@@ -395,15 +438,18 @@ export default function Tree({
         };
 
         p.textSize(14);
-        const previewMessage = commit.commits?.[0]?.message || commit.message;
-        const count = `${commit.count} commit${commit.count > 1 ? "s" : ""}`;
+        const previewMessage = commit.commits[0]?.message || commit.message || describeDay(commit, result);
+        const total = commit.contributions;
+        const count = commit.pending && total !== undefined
+          ? `${total.toLocaleString()} contribution${total === 1 ? "" : "s"}`
+          : commit.count ? `${commit.count}${commit.pending ? "+" : ""} commit${commit.count > 1 ? "s" : ""}` : "active day";
         let title = commit.date;
         while (title.length && p.textWidth(`${title}… · ${count}`) > boxW - pad * 2) {
           title = title.slice(0, -1);
         }
         const headerLine = `${title}${title === commit.date ? "" : "…"} · ${count}`;
         const wrappedMessageLines = wrapLine(previewMessage, boxW - pad * 2);
-        const ctaLine = commit.count > 1 ? "Click to view all commits" : "Click to view commit details";
+        const ctaLine = commit.count > 1 || commit.pending ? "Click to view all commits" : "Click to view details";
         const maxBoxH = Math.min(160, Math.max(120, p.height - 16));
         const maxMessageLines = Math.max(1, Math.floor((maxBoxH - pad * 2 - lineH - ctaGap - ctaLineH) / lineH));
         const messageLines = wrappedMessageLines.slice(0, maxMessageLines);
@@ -424,6 +470,8 @@ export default function Tree({
         const ty = p.constrain(s.y - boxH / 2, 4, p.height - boxH - 4);
         const preferredTx = goLeft ? lineEndX - boxW : lineEndX;
         const tx = p.constrain(preferredTx, 8, p.width - boxW - 8);
+
+        tooltipBox = { x: tx, y: ty, w: boxW, h: boxH };
 
         p.stroke(UI_ACCENT);
         p.strokeWeight(1.2);
@@ -484,6 +532,7 @@ export default function Tree({
 
       const openCommitDetailsWindow = (commitDay: CommitDay) => {
         setSelectedCommitDay(commitDay);
+        if (commitDay.pending) onLoadDay(commitDay.date);
       };
 
       const drawMinimap = () => {
@@ -541,6 +590,9 @@ export default function Tree({
         drawSky();
         tooltipCtaHitbox = null;
         tooltipCtaHovered = false;
+        tooltipBox = null;
+        const activeLeaf = manualHover ??
+          (cycledLeaf && isOnScreen(cycledLeaf) ? cycledLeaf : null);
 
         p.push();
         p.translate(p.width / 2 + camera.x, p.height / 2 + camera.y);
@@ -563,12 +615,12 @@ export default function Tree({
             p.noLoop();
           }
         }
-        if (linkedLeaf) drawActiveLeafOverlay(linkedLeaf);
-        if (manualHover) drawActiveLeafOverlay(manualHover);
+        if (activeLeaf) drawActiveLeafOverlay(activeLeaf);
         p.pop();
 
-        if (manualHover) drawTooltip(manualHover);
+        if (activeLeaf) drawTooltip(activeLeaf);
         if (showMinimap()) drawMinimap();
+        setCanFit(!isFitted());
       };
 
       p.setup = () => {
@@ -591,14 +643,13 @@ export default function Tree({
           resetView();
           requestRedraw();
         };
-        highlight.current = url => {
-          linkedLeaf = url ? commitLeafHits.find(({ commit }) =>
-            commit.url === url || commit.commits?.some(entry => entry.url === url)) : undefined;
-          requestRedraw();
-        };
-        highlight.current(currentUrl.current);
+        redraw.current = requestRedraw;
         growthStart = performance.now();
         if (!growing.size) p.noLoop();
+        if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          if (!growing.size) cycleLeaf();
+          cycleTimer = setInterval(cycleLeaf, CYCLE_MS);
+        }
         onLoad?.();
       };
 
@@ -622,6 +673,15 @@ export default function Tree({
         return closest;
       };
 
+      const loadHoveredDay = () => {
+        if (loadTimer) clearTimeout(loadTimer);
+        const day = manualHover?.commit;
+        if (!day?.pending || day.commits.length) return;
+        loadTimer = setTimeout(() => {
+          if (manualHover?.commit === day) onLoadDay(day.date);
+        }, LOAD_DELAY_MS);
+      };
+
       const hover = () => {
         if (overMinimap()) {
           p.cursor(p.HAND);
@@ -633,6 +693,7 @@ export default function Tree({
         }
         const found = leafAtPointer(LEAF_HOVER_RADIUS);
 
+        const previous = manualHover;
         const changed = manualHover !== found;
 
         const ctaHoveredNow =
@@ -649,7 +710,7 @@ export default function Tree({
             clearTimeout(resumeTimer);
             resumeTimer = null;
           }
-          manualHover = found ?? manualHover;
+          manualHover = found ?? manualHover ?? cycledLeaf;
         } else if (manualHover && !resumeTimer) {
           resumeTimer = setTimeout(() => {
             manualHover = null;
@@ -658,6 +719,7 @@ export default function Tree({
           }, 2000);
         }
 
+        if (manualHover !== previous) loadHoveredDay();
         if ((changed && found) || ctaHoverChanged) requestRedraw();
 
         if (ctaHoveredNow || found) {
@@ -734,6 +796,7 @@ export default function Tree({
         }, { signal });
         canvas.addEventListener("lostpointercapture", event => points.delete(event.pointerId), { signal });
         canvas.addEventListener("pointerleave", () => {
+          pointer.x = pointer.y = -1;
           if (!manualHover) return;
           manualHover = null;
           requestRedraw();
@@ -754,23 +817,28 @@ export default function Tree({
       p5Instance = null;
       events.abort();
       fit.current = null;
-      highlight.current = null;
+      redraw.current = null;
+      if (loadTimer) clearTimeout(loadTimer);
       if (resumeTimer) clearTimeout(resumeTimer);
+      if (cycleTimer) clearInterval(cycleTimer);
     };
   }, [
     activityDates,
     today,
     visitProfile,
+    userId,
     commitDays,
     skeleton,
     streak,
     activeDays,
     displayCommitGroups,
     commitSortMode,
+    onLoadDay,
     onLoad,
   ]);
 
-  const selectedCommitDetails = getSelectedCommitDetails(selectedCommitDay);
+  const selectedResult = selectedCommitDay ? dayResults[selectedCommitDay.date] : undefined;
+  const shownDay = selectedCommitDay && withDayResult(selectedCommitDay, selectedResult);
 
   return (
     <>
@@ -785,19 +853,13 @@ export default function Tree({
         overflow="hidden"
       />
 
-      <button className="fit" onClick={() => fit.current?.()}>Show full tree</button>
-
-      {commitDays.length > 0 && <SortModeToggle
-        commitSortMode={commitSortMode}
-        onChange={(mode) => {
-          setSelectedCommitDay(null);
-          setCommitSortMode(mode);
-        }}
-      />}
+      {canFit && <button className="fit" onClick={() => fit.current?.()}>Show full tree</button>}
 
       <CommitDetailsModal
-        selectedCommitDay={selectedCommitDay}
-        selectedCommitDetails={selectedCommitDetails}
+        selectedCommitDay={shownDay}
+        selectedCommitDetails={getSelectedCommitDetails(shownDay)}
+        status={shownDay ? describeDay(shownDay, selectedResult) : undefined}
+        onRetry={shownDay && selectedResult === "failed" ? () => onLoadDay(shownDay.date) : undefined}
         onClose={() => setSelectedCommitDay(null)}
       />
     </>
