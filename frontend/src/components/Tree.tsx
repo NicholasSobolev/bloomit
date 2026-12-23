@@ -6,6 +6,7 @@ import type { CommitDay } from "../hooks/useCommitData";
 import CommitDetailsModal from "./tree/CommitDetailsModal";
 import { buildDisplayCommitGroups, describeDay, withDayResult, getSelectedCommitDetails, sortCommitGroupsForSketch } from "../utils/commitUtils";
 import { BARK, LEAF_GREENS, drawLeaf, treeGeometry, generateSkeleton, hashString, mulberry32, recordVisit } from "../utils/sketchUtils";
+import { SKY_STOPS, skyPhase } from "../utils/sky";
 import type { Activity, Bounds, LeafHit } from "../types/Tree.types.ts";
 
 export default function Tree({
@@ -568,17 +569,14 @@ export default function Tree({
       };
 
       const drawSky = () => {
-        const hour = new Date().getHours();
-        const color = hour < 6 || hour >= 20 ? "#455994" : hour < 9 || hour >= 17 ? "#e69a65" : "#74baca";
         const ctx = p.drawingContext;
         if (!(ctx instanceof CanvasRenderingContext2D)) return;
         const ground = worldToScreen(0, 0).y;
         const sky = ctx.createLinearGradient(0, 0, 0, Math.max(1, ground));
-        sky.addColorStop(0, color + "24");
-        sky.addColorStop(1, color + "00");
+        for (const [stop, color] of SKY_STOPS[skyPhase(new Date())]) sky.addColorStop(stop, color);
         ctx.save();
         ctx.fillStyle = sky;
-        ctx.fillRect(0, 0, p.width, p.height);
+        ctx.fillRect(0, 0, p.width, ground);
         ctx.restore();
         p.stroke("rgba(137, 131, 116, 0.5)");
         p.strokeWeight(1);
