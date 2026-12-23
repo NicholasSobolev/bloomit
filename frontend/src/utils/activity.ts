@@ -11,6 +11,11 @@ export function nextStreakMilestone(streak: number) {
     ?? (Math.floor(streak / 365) + 1) * 365;
 }
 
+/** Shade for an active day, from 1 to 4. Fixed steps keep a shade's meaning the same in every period. */
+export function contributionLevel(count: number) {
+  return count >= 20 ? 4 : count >= 10 ? 3 : count >= 4 ? 2 : 1;
+}
+
 export function summarizeActivity(today: string, contributionDates: string[], checkIns: CheckIns) {
   const dates = new Set([...contributionDates, ...Object.keys(checkIns)]);
 

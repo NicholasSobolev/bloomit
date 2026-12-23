@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { dateBefore, nextStreakMilestone, summarizeActivity } from "../src/utils/activity.ts";
+import { contributionLevel, dateBefore, nextStreakMilestone, summarizeActivity } from "../src/utils/activity.ts";
 
 test("a check-in bridges contribution days and never doubles a day", () => {
   const today = "2026-04-01";
@@ -54,4 +54,8 @@ test("a shorter current streak does not replace the best streak", () => {
 test("milestones continue yearly after the first year", () => {
   assert.equal(nextStreakMilestone(364), 365);
   assert.equal(nextStreakMilestone(365), 730);
+});
+
+test("busier days get stronger shades", () => {
+  assert.deepEqual([0, 1, 3, 4, 9, 10, 19, 20, 29].map(contributionLevel), [1, 1, 1, 2, 2, 3, 3, 4, 4]);
 });
