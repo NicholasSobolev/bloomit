@@ -50,9 +50,9 @@ export default function LoggedInView({
   const commitDays = data?.commit_days ?? noCommits;
   const [treeLoaded, setTreeLoaded] = useState(false);
   const onTreeLoad = useCallback(() => setTreeLoaded(true), []);
-  const storageKey = username ? `bloomit:check-ins:github:${username.toLowerCase()}` : "bloomit:check-ins:guest";
+  const storageKey = `bloomit:check-ins:github:${username.toLowerCase()}`;
   const [checkIns, setCheckIns] = useState<CheckIns>(() => ownTree ? readCheckIns(storageKey) : {});
-  const calendarAvailable = !username || (data?.today === today && data.contribution_days != null);
+  const calendarAvailable = data?.today === today && data.contribution_days != null;
   const partial = data?.partial ?? false;
   const restricted = data?.restricted_contributions;
   const total = data?.total_contributions;
@@ -80,7 +80,7 @@ export default function LoggedInView({
   const [sortMode, setSortMode] = useState<CommitSortMode>("date");
   const { results: dayResults, load: loadDay } = useDayCommits(username);
   const contributions = data?.daily_contributions;
-  const complete = !username || (!!data && !partial);
+  const complete = !!data && !partial;
   // Every active day gets a glowing leaf. Repositories need the commits themselves.
   const treeDays = useMemo(
     () => sortMode === "repository" ? commitDays
@@ -127,7 +127,6 @@ export default function LoggedInView({
   const streakLabel = !calendarAvailable ? "Streak unavailable" : pendingHistory ? `${streak}+ day streak` : streak ? `${streak}-day streak` : "No current streak";
 
   useEffect(() => {
-    if (!username) return;
     function search(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return;
       event.preventDefault();
@@ -136,7 +135,7 @@ export default function LoggedInView({
     }
     window.addEventListener("keydown", search);
     return () => window.removeEventListener("keydown", search);
-  }, [username]);
+  }, []);
 
   if (isLoading && !data) return <Loading />;
 
@@ -163,7 +162,7 @@ export default function LoggedInView({
           {!data && ownTree && <CheckIn today={today} entries={checkIns} onChange={saveCheckIns} />}
         </div>
       )}
-      {(!username || data) && <main>
+      {data && <main>
         <aside className={collapsed ? "collapsed" : ""} style={{ width: collapsed ? 52 : sidebarWidth }}>
           <button className="sidebar-toggle" aria-controls="sidebar" aria-expanded={!collapsed}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
@@ -172,17 +171,17 @@ export default function LoggedInView({
             <FiSidebar />
           </button>
           <div id="sidebar">
-            <div className="identity" title={compact ? `${username || "My tree"} · ${streakLabel}` : undefined}>
+            <div className="identity" title={compact ? `${username} · ${streakLabel}` : undefined}>
               <Avatar.Root size={compact ? "sm" : "lg"}>
-                <Avatar.Fallback name={username || "My tree"} />
-                <Avatar.Image alt={username || "My tree"} src={username ? avatarUrl || `https://github.com/${username}.png?size=96` : "/sprout.svg"} />
+                <Avatar.Fallback name={username} />
+                <Avatar.Image alt={username} src={avatarUrl || `https://github.com/${username}.png?size=96`} />
               </Avatar.Root>
               {compact ? (
                 <span className="compact-streak" aria-label={streakLabel}>
                   <FaFire className="streak-flame" aria-hidden /> {calendarAvailable ? streak : "?"}
                 </span>
               ) : (
-                <h1>{username || "My tree"}</h1>
+                <h1>{username}</h1>
               )}
             </div>
             {!compact && (
@@ -210,18 +209,18 @@ export default function LoggedInView({
             <details className="summary">
               <summary>Last 30 days</summary>
               <dl>
-                {data && <StatsCard value={total?.toLocaleString() ?? "N/A"} label="Contributions" />}
-                {data && <StatsCard value={growth == null ? "N/A" : `${growth > 0 ? "+" : ""}${growth.toFixed(1)}%`} label="vs prior 30 days" />}
-                {data && <StatsCard value={data.total_commits?.toLocaleString() ?? "N/A"} label={restricted === 0 && !onReconnect ? "Commits" : "Visible commits"} />}
+                <StatsCard value={total?.toLocaleString() ?? "N/A"} label="Contributions" />
+                <StatsCard value={growth == null ? "N/A" : `${growth > 0 ? "+" : ""}${growth.toFixed(1)}%`} label="vs prior 30 days" />
+                <StatsCard value={data.total_commits?.toLocaleString() ?? "N/A"} label={restricted === 0 && !onReconnect ? "Commits" : "Visible commits"} />
                 <StatsCard value={calendarAvailable ? activeDays : "N/A"} label="Active days" />
-                {data && <StatsCard value={data.merged_prs ?? "N/A"} label="Merged PRs" />}
+                <StatsCard value={data.merged_prs ?? "N/A"} label="Merged PRs" />
               </dl>
               {restricted != null && restricted > 0 && (
                 <p>{restricted.toLocaleString()} private contributions included. GitHub hides their types.</p>
               )}
               {onReconnect && <button onClick={onReconnect}>Reconnect GitHub for private activity</button>}
             </details>
-            {username && <ActivityList
+            <ActivityList
               partial={partial}
               loading={detailsLoading}
               failed={detailsFailed}
@@ -229,7 +228,7 @@ export default function LoggedInView({
               commitDays={commitDays}
               sortMode={sortMode}
               onSortModeChange={setSortMode}
-            />}
+            />
           </div>
           {!collapsed && (
             <div className="resize-handle" role="separator" aria-label="Resize sidebar"
@@ -254,10 +253,10 @@ export default function LoggedInView({
         </aside>
         <section className="canvas" aria-label="Activity tree">
           <Tree
-            visitProfile={failed || isLoading || !calendarAvailable ? undefined : username ? `github:${username.toLowerCase()}` : "guest"}
+            visitProfile={failed || isLoading || !calendarAvailable ? undefined : `github:${username.toLowerCase()}`}
             today={today}
             activityDates={dates}
-            userId={username || "guest"}
+            userId={username}
             streak={streak}
             activeDays={activeDays}
             commitDays={treeDays}
@@ -266,7 +265,7 @@ export default function LoggedInView({
             onLoadDay={loadDay}
             onLoad={onTreeLoad}
           />
-          {compact && !ownTree && username && (
+          {compact && !ownTree && (
             <span className="tree-owner"><span>{username}</span>’s tree</span>
           )}
           {!treeLoaded && <Loading />}
