@@ -361,9 +361,7 @@ dialog p { margin-top: 16px; color: var(--muted); }
 }
 nav .return-tree:hover { background: var(--button-hover); color: var(--button-text); }
 
-.start-local { width: 100%; margin-top: 16px; color: color-mix(in srgb, var(--green) 50%, var(--muted)); font-weight: 450; }
-.start-local:hover { color: var(--green); }
-.start-local:hover, .check-entry button:hover { text-decoration: underline; }
+.check-entry button:hover { text-decoration: underline; }
 .check-in { font-size: 14px; min-width: 0; }
 .check-in > :not(summary) { margin-top: 8px; }
 .check-in form { display: grid; gap: 8px; }

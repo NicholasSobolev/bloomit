@@ -89,8 +89,6 @@ export const useGitHubAuth = () => {
       }
       if (code) {
         await api.post("/auth", { code }, { timeout: 15000 });
-      } else if (sessionStorage.getItem("guest") === "true") {
-        return;
       }
 
       const { data, status } = await api.get<GitHubUser>("/auth/user", { timeout: 15000 });

@@ -54,11 +54,11 @@ export function useCommitData(username: string) {
   const [summary, setSummary] = useState<Summary>();
   const [details, setDetails] = useState<Details>();
   const [detailsFailed, setDetailsFailed] = useState(false);
-  const [detailsLoading, setDetailsLoading] = useState(!!username);
+  const [detailsLoading, setDetailsLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [detailsAttempt, setDetailsAttempt] = useState(0);
   const [attempt, setAttempt] = useState(0);
-  const [isLoading, setLoading] = useState(!!username);
+  const [isLoading, setLoading] = useState(true);
 
   useEffect(() => {
     const midnight = new Date();
@@ -68,7 +68,6 @@ export function useCommitData(username: string) {
   }, [today]);
 
   useEffect(() => {
-    if (!username) return;
     const controller = new AbortController();
     const { signal } = controller;
     const params = { username, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
@@ -107,7 +106,6 @@ export function useCommitData(username: string) {
   }, [username, today, attempt]);
 
   useEffect(() => {
-    if (!username) return;
     const controller = new AbortController();
     const { signal } = controller;
     const params = { username, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };

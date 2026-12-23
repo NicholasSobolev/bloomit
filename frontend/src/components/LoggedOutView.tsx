@@ -8,12 +8,11 @@ import ThemeToggle from "./ThemeToggle";
 import ProfileSearchInput from "./ProfileSearchInput";
 
 interface LoggedOutViewProps {
-  onStart: () => void;
   onLogin: () => void;
   onViewProfile: (username: string) => void;
 }
 
-export default function LoggedOutView({ onStart, onLogin, onViewProfile }: LoggedOutViewProps) {
+export default function LoggedOutView({ onLogin, onViewProfile }: LoggedOutViewProps) {
   const help = useRef<HTMLDialogElement>(null);
   const privacy = useRef<HTMLDialogElement>(null);
 
@@ -37,9 +36,6 @@ export default function LoggedOutView({ onStart, onLogin, onViewProfile }: Logge
             {!loginConfigError && <button className="login" onClick={onLogin}>
               <FaGithub size={22} /> Continue with GitHub
             </button>}
-            <button className={!loginConfigError ? "start-local" : "login"} onClick={onStart}>
-              Continue as guest
-            </button>
             {loginConfigError && <p role="alert">GitHub login is unavailable. {loginConfigError}</p>}
             {apiBaseUrl && (
               <>
@@ -62,7 +58,7 @@ export default function LoggedOutView({ onStart, onLogin, onViewProfile }: Logge
       <dialog ref={help} aria-labelledby="help-title">
         <button aria-label="Close" onClick={() => help.current?.close()}><FiX /></button>
         <h2 id="help-title">How it works</h2>
-        <p>Continue as a guest or sign in to include GitHub contributions. Use “I coded today” to log practice and optionally note what you learned. Check-ins stay in this browser.</p>
+        <p>Search for any GitHub user to see the tree their public activity grows, or sign in to grow your own. Once you’re signed in, use “I coded today” to log practice GitHub can’t see and optionally note what you learned. Check-ins stay in this browser.</p>
         <p>Your tree grows once per active day in the last 30 days. A local check-in, a day marked on your public GitHub contribution calendar, or both count as one day.</p>
         <p>Switch between Commits and Repositories in the sidebar to regroup the tree’s highlighted leaves, then select a highlighted leaf to see the details.</p>
       </dialog>

@@ -10,9 +10,7 @@ const LoggedInView = lazy(() => import("./components/LoggedInView"));
 function App() {
   const { username, avatarUrl, needsReconnect, isInitializing, login, logout } = useGitHubAuth();
   const [profile, setProfile] = useState("");
-  const [guest, setGuest] = useState(() => sessionStorage.getItem("guest") === "true");
-  const localTree = guest && !username;
-  const ownTree = !profile && (localTree || !!username);
+  const ownTree = !profile && !!username;
 
   function viewProfile(name: string) {
     setProfile(name.toLowerCase() === username.toLowerCase() ? "" : name);
@@ -20,8 +18,6 @@ function App() {
 
   function exit() {
     if (username) void logout();
-    sessionStorage.removeItem("guest");
-    setGuest(false);
     setProfile("");
   }
 
@@ -30,14 +26,7 @@ function App() {
       {isInitializing ? (
         <Loading />
       ) : !ownTree && !profile ? (
-        <LoggedOutView
-          onLogin={login}
-          onStart={() => {
-            sessionStorage.setItem("guest", "true");
-            setGuest(true);
-          }}
-          onViewProfile={viewProfile}
-        />
+        <LoggedOutView onLogin={login} onViewProfile={viewProfile} />
       ) : (
         <LoggedInView
           key={profile ? `public:${profile}` : `personal:${username}`}
@@ -46,7 +35,7 @@ function App() {
           avatarUrl={profile ? "" : avatarUrl}
           ownTree={ownTree}
           onViewProfile={viewProfile}
-          onShowMyProfile={profile && (username || localTree) ? () => setProfile("") : undefined}
+          onShowMyProfile={profile && username ? () => setProfile("") : undefined}
           onReconnect={ownTree && needsReconnect ? login : undefined}
           onLogout={exit}
         />
