@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import p5 from "p5";
+import p5 from "../utils/p5";
 import { Box } from "@chakra-ui/react";
 import { dateBefore } from "../utils/activity";
 import type { CommitDay } from "../hooks/useCommitData";

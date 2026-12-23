@@ -4,7 +4,16 @@
 
 A motivational coding habit visualizer that tracks your GitHub commit activity and renders it as a growing fractal tree. Inspired by [Forest](https://www.forestapp.cc/).
 
-Bloomit connects to your GitHub account via OAuth and transforms your commit history into a real-time visual growing tree — the more consistently you code, the more your tree grows. Built with a React + p5.js frontend and a Flask backend that aggregates GitHub API data.
+Sign in with GitHub to grow your own tree, or search for any GitHub user to see theirs without signing in. The more consistently you code, the more the tree grows. Built with a React + p5.js frontend and a Flask backend that aggregates GitHub API data.
+
+## Features
+
+- **A tree from your activity:** it grows with each active day in the last 30 days, and every active day gets a glowing leaf. Select a leaf to see that day's commits, or regroup the leaves by repository.
+- **Streaks:** see your current and best streaks, and your progress towards the next milestone.
+- **Contributions at a glance:** switch between the last 7 and 30 days, with busier days in stronger shades.
+- **Searchable activity:** find commits by message, date or repository.
+- **Manual check-ins:** when signed in, log coding that GitHub can't see. Check-ins are saved only in your browser.
+- **A sky that follows the day:** dawn, day, dusk and night are estimated from your date and time zone, without asking for your location.
 
 ## Getting Started
 
@@ -14,7 +23,7 @@ for notes on deploying the project on a live system.
 
 ### Prerequisites
 
-- Node.js (v18+)
+- Node.js 20.19+ or 22.12+ (running the frontend tests needs 22.18+)
 - Python 3.10+
 - A GitHub OAuth App ([create one here](https://github.com/settings/developers))
 
@@ -98,7 +107,6 @@ GitHub Actions runs both suites, plus the frontend lint and build, on every pull
 - [p5.js](https://p5js.org/) — generative fractal tree rendering
 - [Chakra UI](https://chakra-ui.com/) — component library
 - [Tailwind CSS](https://tailwindcss.com/) — utility styling
-- [Motion](https://motion.dev/) — animations
 - [Axios](https://axios-http.com/) — HTTP client
 - [Vite](https://vite.dev/) — build tool
 - [Flask](https://flask.palletsprojects.com/) — Python backend
