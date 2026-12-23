@@ -4,10 +4,11 @@ import Brand from "./Brand";
 import ThemeToggle from "./ThemeToggle";
 import Tree from "./Tree";
 import Loading from "./Loading";
+import Contributions from "./tree/Contributions";
 import StatsCard from "./tree/StatsCard";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FaFire } from "react-icons/fa";
-import { FiArrowLeft, FiSidebar } from "react-icons/fi";
+import { FiArrowLeft, FiBook, FiCheck, FiGitCommit, FiPlus, FiSearch, FiSidebar } from "react-icons/fi";
 import ActivityList from "./tree/ActivityList";
 import ProfileSearchInput from "./ProfileSearchInput";
 
@@ -91,6 +92,7 @@ export default function LoggedInView({
   const [width, setWidth] = useState(() => Number(localStorage.getItem("sidebar-width")) || 380);
   const [viewport, setViewport] = useState(window.innerWidth);
   const compact = collapsed && viewport > 800;
+  const checkedIn = Object.hasOwn(checkIns, today);
   const minWidth = 320;
   const maxWidth = Math.max(minWidth, Math.floor(viewport * 0.6));
   const sidebarWidth = Math.min(maxWidth, Math.max(minWidth, width));
@@ -105,37 +107,34 @@ export default function LoggedInView({
     setWidth(Math.min(maxWidth, Math.max(minWidth, value)));
   }
 
-  const week = Array.from({ length: 7 }, (_, index) => {
-    const key = dateBefore(today, 6 - index);
-    const contributions = data?.daily_contributions;
-    const count = contributions ? contributions[key] ?? 0 : commitDays.find(day => day.date === key)?.count ?? 0;
-    const active = dates.has(key);
-    const description = contributions ? `${count} contributions`
-      : partial ? "Partial commit data" : `${count} commits`;
-    const marker = active ? "✓" : calendarAvailable ? "·" : "?";
-    return {
-      key,
-      day: new Date(key).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" }),
-      active,
-      label: count ? `${count}${partial && !contributions ? "+" : ""}` : marker,
-      title: `${key} • ${description}${active ? ", active" : ""}`,
-    };
-  });
-
   const pendingHistory = data?.has_history && streak >= 364 && dates.has(dateBefore(today, 364));
   const milestone = nextStreakMilestone(streak);
   const streakLabel = !calendarAvailable ? "Streak unavailable" : pendingHistory ? `${streak}+ day streak` : streak ? `${streak}-day streak` : "No current streak";
+
+  const openSearch = useCallback(() => {
+    setCollapsed(false);
+    requestAnimationFrame(() => document.getElementById("activity-search")?.focus());
+  }, []);
+
+  function openCheckIn() {
+    setCollapsed(false);
+    requestAnimationFrame(() => {
+      const checkIn = document.querySelector<HTMLDetailsElement>("#check-in");
+      if (!checkIn) return;
+      checkIn.open = true;
+      checkIn.querySelector<HTMLElement>("input, summary")?.focus();
+    });
+  }
 
   useEffect(() => {
     function search(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" || document.querySelector("dialog[open]")) return;
       event.preventDefault();
-      setCollapsed(false);
-      requestAnimationFrame(() => document.getElementById("activity-search")?.focus());
+      openSearch();
     }
     window.addEventListener("keydown", search);
     return () => window.removeEventListener("keydown", search);
-  }, []);
+  }, [openSearch]);
 
   if (isLoading && !data) return <Loading />;
 
@@ -189,27 +188,28 @@ export default function LoggedInView({
                 <h2><FaFire className="streak-flame" aria-hidden /> {streakLabel}</h2>
                 {!calendarAvailable && <p>GitHub calendar unavailable. Only local check-ins count toward growth.</p>}
                 {calendarAvailable && <>
-                  <p>Longest observed: {formatDays(maxStreak)}</p>
-                  {!pendingHistory && <p>Next milestone: {formatDays(milestone)}</p>}
+                  <div className="streak-goals">
+                    <p>Best streak: {formatDays(maxStreak)}</p>
+                    {!pendingHistory && <p>Next milestone: {formatDays(milestone)}</p>}
+                  </div>
+                  {!pendingHistory && <progress value={streak} max={milestone} aria-label="Progress to next milestone">
+                    {streak} of {formatDays(milestone)}
+                  </progress>}
                   {ownTree && streak > 0 && !dates.has(today) && <p>Code today to keep it going.</p>}
                 </>}
               </section>
             )}
             {ownTree && <CheckIn today={today} entries={checkIns} onChange={saveCheckIns} />}
-            <section className="week">
-              <h2>{data?.daily_contributions ? "Contributions · Last 7 days" : "Last 7 days"}</h2>
-              <ol>
-                {week.map(({ key, day, label, active, title }) => (
-                  <li key={key} title={title}>
-                    {day}<span className={active ? "coded" : ""}>{label}</span>
-                  </li>
-                ))}
-              </ol>
-            </section>
-            <details className="summary">
-              <summary>Last 30 days</summary>
+            <Contributions
+              today={today}
+              activeDates={dates}
+              daily={contributions}
+              commitDays={commitDays}
+              partial={partial}
+              calendarAvailable={calendarAvailable}
+              compact={compact}
+            >
               <dl>
-                <StatsCard value={total?.toLocaleString() ?? "N/A"} label="Contributions" />
                 <StatsCard value={growth == null ? "N/A" : `${growth > 0 ? "+" : ""}${growth.toFixed(1)}%`} label="vs prior 30 days" />
                 <StatsCard value={data.total_commits?.toLocaleString() ?? "N/A"} label={restricted === 0 && !onReconnect ? "Commits" : "Visible commits"} />
                 <StatsCard value={calendarAvailable ? activeDays : "N/A"} label="Active days" />
@@ -218,9 +218,26 @@ export default function LoggedInView({
               {restricted != null && restricted > 0 && (
                 <p>{restricted.toLocaleString()} private contributions included. GitHub hides their types.</p>
               )}
-              {onReconnect && <button onClick={onReconnect}>Reconnect GitHub for private activity</button>}
-            </details>
+              {onReconnect && <button className="reconnect" onClick={onReconnect}>Reconnect GitHub for private activity</button>}
+            </Contributions>
+            {compact && (
+              <div className="rail">
+                {ownTree && (
+                  <button onClick={openCheckIn} title={checkedIn ? "Checked in today" : "Manual check-in"}
+                    aria-label={checkedIn ? "Checked in today" : "Manual check-in"}>
+                    {checkedIn ? <FiCheck /> : <FiPlus />}
+                  </button>
+                )}
+                <button onClick={openSearch} title="Search activity" aria-label="Search activity"><FiSearch /></button>
+                <hr />
+                <button aria-pressed={sortMode === "date"} onClick={() => setSortMode("date")}
+                  title="Show commits on the tree" aria-label="Show commits on the tree"><FiGitCommit /></button>
+                <button aria-pressed={sortMode === "repository"} onClick={() => setSortMode("repository")}
+                  title="Show repositories on the tree" aria-label="Show repositories on the tree"><FiBook /></button>
+              </div>
+            )}
             <ActivityList
+              owner={ownTree ? username : undefined}
               partial={partial}
               loading={detailsLoading}
               failed={detailsFailed}

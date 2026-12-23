@@ -41,6 +41,13 @@ export function describeDay(day: CommitDay, result?: DayResult) {
   if (day.pending) return "Hover or click to load commits.";
   return "No public commits found. This day may include reviews, issues or private work.";
 }
+
+/** Drops the owner from repositories that belong to the given user. */
+export function shortRepository(repository: string, owner?: string) {
+  return owner && repository.toLowerCase().startsWith(`${owner.toLowerCase()}/`)
+    ? repository.slice(owner.length + 1) : repository;
+}
+
 export function buildDisplayCommitGroups(
   commitDays: CommitDay[],
   commitSortMode: CommitSortMode,

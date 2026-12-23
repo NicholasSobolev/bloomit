@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildActiveDays, buildDisplayCommitGroups, describeDay, withDayResult } from "../src/utils/commitUtils.ts";
+import { buildActiveDays, buildDisplayCommitGroups, describeDay, shortRepository, withDayResult } from "../src/utils/commitUtils.ts";
 import { parseGitHubUsername } from "../src/utils/githubProfile.ts";
 import { generateSkeleton, hashString, mulberry32, treeGeometry } from "../src/utils/sketchUtils.ts";
 
@@ -91,4 +91,10 @@ test("every active day gets an entry, and loaded commits merge into it", () => {
   assert.deepEqual([merged.count, merged.pending], [2, false]);
   const empty = withDayResult(days[0], { commits: [], partial: false });
   assert.match(describeDay(empty, { commits: [], partial: false }), /No public commits/);
+});
+
+test("only your own repositories lose their owner", () => {
+  assert.equal(shortRepository("Fern/app", "fern"), "app");
+  assert.equal(shortRepository("fern-labs/app", "fern"), "fern-labs/app");
+  assert.equal(shortRepository("fern/app"), "fern/app");
 });

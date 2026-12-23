@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { FiCheck, FiPlus } from "react-icons/fi";
 import type { CheckIns } from "../utils/activity";
 
 interface CheckInProps {
@@ -15,7 +16,7 @@ export default function CheckIn({ today, entries, onChange }: CheckInProps) {
   function entry(date: string) {
     return (
       <div className="check-entry" key={date}>
-        <span><strong>{date === today ? "Checked in today" : date}</strong> {entries[date]}</span>
+        <span><strong>{date === today ? "Today" : date}</strong> {entries[date]}</span>
         <button onClick={() => {
           const next = { ...entries };
           delete next[date];
@@ -26,8 +27,8 @@ export default function CheckIn({ today, entries, onChange }: CheckInProps) {
   }
 
   return (
-    <details className="check-in">
-      <summary>{checkedIn ? "Manual check-in ✓" : "Manual check-in"}</summary>
+    <details className="check-in" id="check-in">
+      <summary>{checkedIn ? <><FiCheck aria-hidden />Checked in today</> : <><FiPlus aria-hidden />Manual check-in</>}</summary>
       {checkedIn ? entry(today) : (
         <form onSubmit={event => {
           event.preventDefault();
