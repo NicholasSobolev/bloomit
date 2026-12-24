@@ -5,12 +5,13 @@ from unittest.mock import Mock, patch
 
 import requests
 
-from app import app, contribution_days, activity_cache
+from app import app, contribution_days, activity_cache, limiter
 
 
 class ActivityTests(TestCase):
     def setUp(self):
         activity_cache.clear()
+        limiter.reset()
         env = patch.dict("os.environ", {"GITHUB_PUBLIC_TOKEN": ""})
         env.start()
         self.addCleanup(env.stop)
@@ -209,6 +210,7 @@ class ActivityTests(TestCase):
 
     def test_failed_refresh_keeps_cached_commits_and_retry_can_recover(self):
         client = app.test_client()
+        client.set_cookie("bloomit_github", "session")
         url = "/commit_activity?username=learner&part=details"
         item = {"sha": "abc", "html_url": "https://example.com/abc",
                 "commit": {"author": {"date": self.now.isoformat()}, "message": "First"}}

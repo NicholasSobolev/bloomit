@@ -9,15 +9,28 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from flask import Flask, request, jsonify
 from flask_cors import CORS
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 import requests
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from dotenv import load_dotenv
+from werkzeug.middleware.proxy_fix import ProxyFix
+from whitenoise import WhiteNoise
 
 from contributions import earlier_days, github_summary
 
 load_dotenv()
-app = Flask(__name__)
+app = Flask(__name__, static_folder=None)
+# The Docker image puts the built frontend here. In development Vite serves it instead.
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+if os.path.isdir(STATIC_DIR):
+    app.wsgi_app = WhiteNoise(app.wsgi_app, root=STATIC_DIR, index_file=True, max_age=0,
+                              immutable_file_test=r"^/assets/")
+# Trust forwarded client addresses only from the number of proxies the host really has.
+PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS", "0"))
+if PROXY_HOPS:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=PROXY_HOPS, x_proto=1)
 GITHUB_API_URL = "https://api.github.com"
 GITHUB_REDIRECT_URI = os.getenv("GITHUB_REDIRECT_URI", "http://localhost:5173/")
 callback = urlsplit(GITHUB_REDIRECT_URI)
@@ -26,6 +39,30 @@ CORS(app, origins=[FRONTEND_ORIGIN], supports_credentials=True, always_send=Fals
 TOKEN_COOKIE = "bloomit_github"
 GITHUB_TIMEOUT = 10
 logger = logging.getLogger(__name__)
+limiter = Limiter(get_remote_address, app=app, default_limits=["120 per minute"], storage_uri="memory://")
+# Signed-out visitors share one GitHub token, which allows about 30 searches a minute.
+# These limits apply only to requests the cache could not answer.
+PUBLIC_LIMITS = {
+    "profiles": "10 per minute",
+    "day": "10 per minute",
+    "details": "6 per minute",
+    "all": "6 per minute",
+    "summary": "20 per minute; 300 per hour",
+    "history": "20 per minute; 300 per hour",
+}
+
+
+def limit_public(kind):
+    """Spend one signed-out request. Signed-in visitors use their own GitHub allowance."""
+    if request.cookies.get(TOKEN_COOKIE):
+        return
+    with limiter.limit(PUBLIC_LIMITS[kind], scope=kind):
+        pass
+
+
+@app.errorhandler(429)
+def too_many_requests(_error):
+    return jsonify({"error": "Too many requests. Please wait a minute and try again."}), 429
 
 
 @app.before_request
@@ -60,6 +97,13 @@ def search_profiles():
 
     limit = max(1, min(limit, 4))
 
+    key = (query.lower(), limit)
+    with cache_lock:
+        cached = search_cache.get(key)
+    if cached and monotonic() - cached[0] < SEARCH_TTL:
+        return jsonify({"profiles": cached[1]})
+
+    limit_public("profiles")
     headers = github_headers(public=True)
 
     try:
@@ -85,6 +129,7 @@ def search_profiles():
         if item.get("login")
     ]
 
+    remember(search_cache, key, profiles)
     return jsonify({"profiles": profiles})
 
 
@@ -300,15 +345,21 @@ def get_commit_data():
         if not today - timedelta(days=29) <= day <= today:
             return jsonify({"error": "Date is outside the last 30 days"}), 400
     elif part not in {"details", "summary", "history"}:
+        limit_public("all")
         return fetch_activity(username, viewer_zone, today, token, "all")
 
     # Never share signed-in responses across sessions or calendar boundaries.
     key = (sha256((token or "").encode()).digest(), username.lower(), viewer_zone.key, today, part, day)
     with cache_lock:
         cached = activity_cache.get(key)
-    ttl = 3600 if part == "history" or (day and day < today) else 60
-    if cached and monotonic() - cached[0] < ttl and request.args.get("refresh") != "1":
+    signed_in = bool(request.cookies.get(TOKEN_COOKIE))
+    ttl = 3600 if part == "history" or (day and day < today) else 60 if signed_in else PUBLIC_TTL
+    if request.args.get("refresh") == "1":
+        # A signed-out refresh still cannot reload the same profile more than once a minute.
+        ttl = 0 if signed_in else 60
+    if cached and monotonic() - cached[0] < ttl:
         return jsonify(cached[1])
+    limit_public(part)
 
     result = fetch_day(username, viewer_zone, day) if day else fetch_activity(username, viewer_zone, today, token, part)
     if isinstance(result, tuple):
@@ -318,16 +369,23 @@ def get_commit_data():
         if cached and monotonic() - cached[0] < 900 and cached[1]["commit_days"]:
             return jsonify({**cached[1], "stale": True, "search_failed": True})
         return result
-    with cache_lock:
-        activity_cache[key] = (monotonic(), data)
-        activity_cache.move_to_end(key)
-        if len(activity_cache) > 512:
-            activity_cache.popitem(last=False)
+    remember(activity_cache, key, data)
     return result
 
 
+PUBLIC_TTL = 600
+SEARCH_TTL = 3600
 activity_cache = OrderedDict()
+search_cache = OrderedDict()
 cache_lock = Lock()
+
+
+def remember(cache, key, value):
+    with cache_lock:
+        cache[key] = (monotonic(), value)
+        cache.move_to_end(key)
+        if len(cache) > 512:
+            cache.popitem(last=False)
 
 
 def describe_commit(item):

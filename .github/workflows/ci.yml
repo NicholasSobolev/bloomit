@@ -46,3 +46,10 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build --build-arg VITE_GITHUB_CLIENT_ID=ci .
