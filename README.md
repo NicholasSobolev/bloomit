@@ -85,6 +85,32 @@ npm run dev
 
 The app will be available at `http://localhost:5173`.
 
+## Deployment
+
+The `Dockerfile` builds one container that serves both the frontend and the API, so the login cookie works on any host without a separate API domain.
+
+1. Create a second GitHub OAuth App for production. Set its callback URL to your live address, such as `https://bloomit.example/`.
+2. Build with the production client ID. It becomes part of the page, so changing it needs a rebuild.
+
+   ```bash
+   docker build --build-arg VITE_GITHUB_CLIENT_ID=your_client_id -t bloomit .
+   ```
+
+3. Set these on the host, never in the image.
+
+   | Variable | Value |
+   | --- | --- |
+   | `GITHUB_CLIENT_ID` | Production client ID |
+   | `GITHUB_CLIENT_SECRET` | Production client secret |
+   | `GITHUB_PUBLIC_TOKEN` | Public read-only token |
+   | `GITHUB_REDIRECT_URI` | The same address as the callback URL, with HTTPS |
+   | `TRUSTED_PROXY_HOPS` | How many proxies your host puts in front of the container, often `1` |
+   | `PORT` | Set by most hosts. Defaults to `8000` |
+
+Run one instance only. Cached activity and rate limits live in memory and are not shared between instances.
+
+Set `TRUSTED_PROXY_HOPS` carefully. Too low, and all visitors share one rate limit. Too high, and visitors can fake their address to avoid it.
+
 ## Running Tests
 
 The frontend tests import TypeScript directly, so they need Node.js 22.18 or newer.

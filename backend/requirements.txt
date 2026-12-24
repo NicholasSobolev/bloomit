@@ -1,4 +1,8 @@
-Flask
-flask-cors
-requests
-python-dotenv
+Flask==3.1.3
+Flask-Cors==6.0.5
+Flask-Limiter==4.1.1
+gunicorn==27.0.1
+python-dotenv==1.2.4
+requests==2.34.2
+tzdata==2026.6
+whitenoise==6.12.0

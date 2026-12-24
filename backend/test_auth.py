@@ -5,11 +5,13 @@ from unittest.mock import patch
 
 import requests
 
-from app import activity_cache, app, FRONTEND_ORIGIN, TOKEN_COOKIE
+from app import activity_cache, app, FRONTEND_ORIGIN, limiter, search_cache, TOKEN_COOKIE
 
 
 class AuthTests(TestCase):
     def setUp(self):
+        limiter.reset()
+        search_cache.clear()
         self.client = app.test_client()
         self.client.environ_base["HTTP_ORIGIN"] = FRONTEND_ORIGIN
 
@@ -127,4 +129,4 @@ class AuthTests(TestCase):
         self.assertEqual(profiles[0], {"login": "fern0", "avatar_url": "avatar", "html_url": "url"})
         get.side_effect = requests.Timeout()
         with self.assertLogs("app", level="ERROR"):
-            self.assertEqual(self.client.get("/search_profiles?query=fern").get_json(), {"profiles": []})
+            self.assertEqual(self.client.get("/search_profiles?query=moss").get_json(), {"profiles": []})
